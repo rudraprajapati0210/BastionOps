@@ -7,6 +7,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Canvas
@@ -139,7 +140,7 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
 
     val savedConfig = config
     if (savedConfig == null) {
-        ProxDashTheme(settings.theme, settings.palette) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {} }
+        ProxDashTheme(settings.theme, settings.palette, settings.glassEnabled) { Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {} }
         return
     }
     if (!savedConfig.completed || editingConnection) {
@@ -149,19 +150,17 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
         return
     }
     if (savedConfig.kind == ServerKind.LINUX) {
-        ProxDashTheme(settings.theme, settings.palette) {
+        ProxDashTheme(settings.theme, settings.palette, settings.glassEnabled) {
             CompositionLocalProvider(LocalMotionPolicy provides motion) {
                 LinuxHome(savedConfig, connectionStore, settings, effectsRuntime.visible,
                     onEdit = { editingConnection = true },
-                    onOrientation = { choice -> appScope.launch { repository.setOrientation(choice) } },
-                    onTheme = { choice -> appScope.launch { repository.setTheme(choice) } },
-                    onPalette = { choice -> appScope.launch { repository.setPalette(choice) } })
+                    repository = repository, effectsTier = effectsTier)
             }
         }
         return
     }
 
-    ProxDashTheme(settings.theme, settings.palette) {
+    ProxDashTheme(settings.theme, settings.palette, settings.glassEnabled) {
         CompositionLocalProvider(LocalMotionPolicy provides motion) {
         Box(Modifier.fillMaxSize()) {
         LiveBackground(backgroundBudget, effectsRuntime.visible, settings.palette)
@@ -401,6 +400,10 @@ private fun Page(
                     PaletteChoice.entries.filter { it != PaletteChoice.MATERIAL_YOU || android.os.Build.VERSION.SDK_INT >= 31 }
                         .map { it to it.displayName() }, settings.palette,
                     onChoose = { scope.launch { repository.setPalette(it) } })
+            }
+            item {
+                ToggleCard("Liquid glass", "Translucent, theme-aware panels and dock.",
+                    settings.glassEnabled) { scope.launch { repository.setGlassEnabled(it) } }
             }
             item {
                 ChoiceCard("Live background", "Soft palette colours drift behind the dashboard.",
@@ -1101,14 +1104,14 @@ private fun SettingsIntro() {
 }
 
 @Composable
-private fun ToggleCard(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ToggleCard(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     SettingsCard(title, detail) {
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
 
 @Composable
-private fun <T> ChoiceCard(title: String, detail: String, choices: List<Pair<T, String>>, selected: T, onChoose: (T) -> Unit) {
+internal fun <T> ChoiceCard(title: String, detail: String, choices: List<Pair<T, String>>, selected: T, onChoose: (T) -> Unit) {
     SettingsCard(title, detail) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             choices.forEach { (value, label) ->
@@ -1119,9 +1122,11 @@ private fun <T> ChoiceCard(title: String, detail: String, choices: List<Pair<T, 
 }
 
 @Composable
-private fun SettingsCard(title: String, detail: String, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
+internal fun SettingsCard(title: String, detail: String, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
     Card(modifier = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+        border = if (LocalGlassEnabled.current) BorderStroke(1.dp,
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)) else null,
         shape = RoundedCornerShape(24.dp)) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -1131,21 +1136,21 @@ private fun SettingsCard(title: String, detail: String, onClick: (() -> Unit)? =
     }
 }
 
-private fun OrientationChoice.displayName(): String = when (this) {
+internal fun OrientationChoice.displayName(): String = when (this) {
     OrientationChoice.LANDSCAPE -> "Landscape"
     OrientationChoice.REVERSE_LANDSCAPE -> "Reverse"
     OrientationChoice.PORTRAIT -> "Portrait"
     OrientationChoice.AUTO_ROTATE -> "Auto-rotate"
 }
 
-private fun ThemeChoice.displayName(): String = when (this) {
+internal fun ThemeChoice.displayName(): String = when (this) {
     ThemeChoice.LIGHT -> "Light"
     ThemeChoice.DARK -> "Dark"
     ThemeChoice.AMOLED -> "AMOLED"
     ThemeChoice.SYSTEM -> "System"
 }
 
-private fun PaletteChoice.displayName(): String = when (this) {
+internal fun PaletteChoice.displayName(): String = when (this) {
     PaletteChoice.VERY_PERI -> "Very Peri"
     PaletteChoice.ULTRA_VIOLET -> "Ultra Violet"
     PaletteChoice.CLASSIC_BLUE -> "Classic Blue"
@@ -1155,6 +1160,6 @@ private fun PaletteChoice.displayName(): String = when (this) {
     PaletteChoice.MATERIAL_YOU -> "Material You"
 }
 
-private fun BackgroundChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
-private fun EffectsChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
-private fun AnimationChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
+internal fun BackgroundChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
+internal fun EffectsChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }
+internal fun AnimationChoice.displayName(): String = name.lowercase().replaceFirstChar { it.uppercase() }

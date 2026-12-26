@@ -123,7 +123,7 @@ fun SetupWizard(
         if (step > 1) step-- else if (editing) onCancel() else step = 0
     }
 
-    ProxDashTheme(settings.theme, settings.palette) {
+    ProxDashTheme(settings.theme, settings.palette, settings.glassEnabled) {
         Box(Modifier.fillMaxSize()) {
         LiveBackground(backgroundBudget, visible, settings.palette)
         Surface(Modifier.fillMaxSize(), color = Color.Transparent,

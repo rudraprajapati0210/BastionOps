@@ -12,11 +12,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,6 +33,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -75,6 +80,8 @@ import com.proxdash.data.ServerConfig
 import com.proxdash.data.ThemeChoice
 import com.proxdash.data.OrientationChoice
 import com.proxdash.data.PaletteChoice
+import com.proxdash.data.EffectsTier
+import com.proxdash.data.SettingsRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -88,9 +95,7 @@ private enum class ProcessView { PROCESSES, DOCKER, TERMINAL }
 
 @Composable
 fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSettings,
-    visible: Boolean, onEdit: () -> Unit, onOrientation: (OrientationChoice) -> Unit,
-    onTheme: (ThemeChoice) -> Unit,
-    onPalette: (PaletteChoice) -> Unit) {
+    visible: Boolean, onEdit: () -> Unit, repository: SettingsRepository, effectsTier: EffectsTier) {
     val ssh = remember { LinuxSsh() }
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
@@ -107,6 +112,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
     var processView by remember { mutableStateOf(ProcessView.PROCESSES) }
     var showSettings by remember { mutableStateOf(false) }
     var showPower by remember { mutableStateOf(false) }
+    BackHandler(showSettings) { showSettings = false }
     var powerBusy by remember { mutableStateOf(false) }
     var powerMessage by remember { mutableStateOf<String?>(null) }
     var temperatures by remember(config.localAddress) { mutableStateOf<List<Double?>>(emptyList()) }
@@ -128,7 +134,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             delay(settings.refreshSeconds.coerceAtLeast(2) * 1000L)
         }
     }
-    Surface(Modifier.fillMaxSize(), color = Color.Transparent,
+    Surface(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground) { Box(Modifier.fillMaxSize()) {
         LiveBackground(com.proxdash.data.backgroundBudget(settings.background,
             com.proxdash.data.EffectsTier.FULL, settings.animations, true), visible, settings.palette)
@@ -266,34 +272,20 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             }
         }
         }
-        if (showSettings) AlertDialog(onDismissRequest = { showSettings = false },
-            title = { Text("Linux settings") },
-            text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Orientation")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    OrientationChoice.entries.forEach { choice ->
-                        val label = when (choice) {
-                            OrientationChoice.LANDSCAPE -> "Landscape"
-                            OrientationChoice.REVERSE_LANDSCAPE -> "Reverse"
-                            OrientationChoice.PORTRAIT -> "Portrait"
-                            OrientationChoice.AUTO_ROTATE -> "Auto-rotate"
-                        }
-                        FilterChip(selected = settings.orientation == choice,
-                            onClick = { onOrientation(choice) }, label = { Text(label) },
-                            modifier = Modifier.padding(end = 8.dp))
-                    }
-                }
-                Text("Appearance")
-                Row(Modifier.horizontalScroll(rememberScrollState())) {
-                    ThemeChoice.entries.forEach { choice -> FilterChip(selected = settings.theme == choice,
-                        onClick = { onTheme(choice) }, label = { Text(choice.name.lowercase()) },
-                        modifier = Modifier.padding(end = 8.dp)) }
-                }
-                FilterChip(selected = settings.palette == PaletteChoice.MATRIX,
-                    onClick = { onPalette(if (settings.palette == PaletteChoice.MATRIX)
-                        PaletteChoice.VERY_PERI else PaletteChoice.MATRIX) }, label = { Text("Matrix green") })
-                TextButton(onClick = { showSettings = false; onEdit() }) { Text("Edit connection") }
-            } }, confirmButton = { TextButton(onClick = { showSettings = false }) { Text("Done") } })
+        if (showSettings) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text("Settings", style = MaterialTheme.typography.headlineMedium)
+                    TextButton(onClick = { showSettings = false }) { Text("Done") }
+                } }
+                item { SettingsCard("Linux connection", config.displayName) {
+                    TextButton(onClick = { showSettings = false; onEdit() }) { Text("Edit connection") }
+                } }
+                item { SharedSettings(settings, repository, effectsTier) }
+            }
+        }
         AnimatedVisibility(showPower, enter = slideInHorizontally { it } + fadeIn(),
             exit = slideOutHorizontally { it } + fadeOut()) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -443,7 +435,9 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
 
 @Composable private fun LinuxCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(
-        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.68f))) {
+        containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (LocalGlassEnabled.current) 0.5f else 0.68f)),
+        border = if (LocalGlassEnabled.current) BorderStroke(1.dp,
+            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)) else null) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }

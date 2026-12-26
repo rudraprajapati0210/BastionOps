@@ -12,10 +12,14 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import com.proxdash.data.PaletteChoice
 import com.proxdash.data.ThemeChoice
+
+internal val LocalGlassEnabled = staticCompositionLocalOf { false }
 
 @Composable
 internal fun glassButtonColors(): ButtonColors = ButtonDefaults.buttonColors(
@@ -64,7 +68,8 @@ private val dark = darkColorScheme(
 )
 
 @Composable
-fun ProxDashTheme(choice: ThemeChoice, palette: PaletteChoice = PaletteChoice.VERY_PERI, content: @Composable () -> Unit) {
+fun ProxDashTheme(choice: ThemeChoice, palette: PaletteChoice = PaletteChoice.VERY_PERI,
+    glassEnabled: Boolean = false, content: @Composable () -> Unit) {
     val darkMode = when (choice) {
         ThemeChoice.LIGHT -> false
         ThemeChoice.DARK, ThemeChoice.AMOLED -> true
@@ -85,7 +90,7 @@ fun ProxDashTheme(choice: ThemeChoice, palette: PaletteChoice = PaletteChoice.VE
     } else paletteScheme(if (palette == PaletteChoice.MATERIAL_YOU) PaletteChoice.VERY_PERI else palette, darkMode)
     val finalScheme = if (choice == ThemeChoice.AMOLED) scheme.copy(background = Color.Black, surface = Color.Black,
         surfaceContainerLowest = Color.Black) else scheme
-    val panelAlpha = if (darkMode || matrix) 0.70f else 0.66f
+    val panelAlpha = if (glassEnabled) 0.46f else if (darkMode || matrix) 0.70f else 0.66f
     val airyScheme = finalScheme.copy(
         primaryContainer = finalScheme.primaryContainer.copy(alpha = 0.78f),
         secondaryContainer = finalScheme.secondaryContainer.copy(alpha = 0.78f),
@@ -96,7 +101,9 @@ fun ProxDashTheme(choice: ThemeChoice, palette: PaletteChoice = PaletteChoice.VE
         surfaceContainerHigh = finalScheme.surfaceContainerHigh.copy(alpha = panelAlpha),
         surfaceContainerHighest = finalScheme.surfaceContainerHighest.copy(alpha = panelAlpha),
     )
-    MaterialTheme(colorScheme = airyScheme, content = content)
+    CompositionLocalProvider(LocalGlassEnabled provides glassEnabled) {
+        MaterialTheme(colorScheme = airyScheme, content = content)
+    }
 }
 
 private fun paletteScheme(palette: PaletteChoice, darkMode: Boolean): androidx.compose.material3.ColorScheme {

@@ -30,6 +30,7 @@ data class AppSettings(
     val background: BackgroundChoice = BackgroundChoice.SUBTLE,
     val effects: EffectsChoice = EffectsChoice.AUTO,
     val animations: AnimationChoice = AnimationChoice.FULL,
+    val glassEnabled: Boolean = false,
 )
 
 class SettingsRepository(context: Context) {
@@ -47,6 +48,7 @@ class SettingsRepository(context: Context) {
             background = prefs.enumOrDefault(BACKGROUND, BackgroundChoice.SUBTLE),
             effects = prefs.enumOrDefault(EFFECTS, EffectsChoice.AUTO),
             animations = prefs.enumOrDefault(ANIMATIONS, AnimationChoice.FULL),
+            glassEnabled = prefs[GLASS_ENABLED] ?: false,
         )
     }
 
@@ -60,6 +62,7 @@ class SettingsRepository(context: Context) {
     suspend fun setBackground(value: BackgroundChoice) = store.edit { it[BACKGROUND] = value.name }
     suspend fun setEffects(value: EffectsChoice) = store.edit { it[EFFECTS] = value.name }
     suspend fun setAnimations(value: AnimationChoice) = store.edit { it[ANIMATIONS] = value.name }
+    suspend fun setGlassEnabled(value: Boolean) = store.edit { it[GLASS_ENABLED] = value }
 
     private inline fun <reified T : Enum<T>> Preferences.enumOrDefault(key: Preferences.Key<String>, default: T): T =
         this[key]?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default
@@ -75,5 +78,6 @@ class SettingsRepository(context: Context) {
         val BACKGROUND = stringPreferencesKey("background")
         val EFFECTS = stringPreferencesKey("effects")
         val ANIMATIONS = stringPreferencesKey("animations")
+        val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
     }
 }
