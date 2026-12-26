@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.proxdash.data.AppSettings
 import com.proxdash.data.ConnectionStore
@@ -138,20 +139,21 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
         contentColor = MaterialTheme.colorScheme.onBackground) { Box(Modifier.fillMaxSize()) {
         LiveBackground(com.proxdash.data.backgroundBudget(settings.background,
             com.proxdash.data.EffectsTier.FULL, settings.animations, true), visible, settings.palette)
-        Row(Modifier.fillMaxSize()) {
-        if (landscape) Column(Modifier.width(66.dp).fillMaxHeight().background(
-            MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.72f)).verticalScroll(rememberScrollState())
-            .padding(6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            LinuxTab.entries.forEach { target -> LinuxDockButton(target, tab == target) { tab = target } }
-        }
-        LazyColumn(Modifier.weight(1f).fillMaxSize(), contentPadding = PaddingValues(24.dp),
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(
+            start = if (landscape) 84.dp else 16.dp, top = 16.dp, end = 16.dp,
+            bottom = if (landscape) 16.dp else 84.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column {
-                        Text("${config.displayName} / Linux", style = MaterialTheme.typography.headlineLarge)
+                    Column(Modifier.weight(1f)) {
+                        DashboardClock(settings.palette)
+                        Text("${config.displayName} / Linux",
+                            style = if (LocalConfiguration.current.screenWidthDp < 420)
+                                MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(sample?.hostname ?: config.localAddress,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         LinuxPowerIcon { powerMessage = null; showPower = true }
@@ -159,9 +161,6 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     }
                 }
             }
-            if (!landscape) item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                LinuxTab.entries.forEach { target -> LinuxDockButton(target, tab == target) { tab = target } }
-            } }
             if (loading && sample == null) item { LinuxCard {
                 Text("Connecting securely…")
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -271,7 +270,11 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                 }
             }
         }
-        }
+        FloatingDock(LinuxTab.entries, tab, vertical = landscape,
+            label = { it.name.lowercase().replaceFirstChar { c -> c.uppercase() } },
+            icon = { LinuxDockGlyph(it, it == tab) }, onSelect = { tab = it },
+            modifier = Modifier.align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
+                .padding(8.dp))
         if (showSettings) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -321,12 +324,8 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
     } }
 }
 
-@Composable private fun LinuxDockButton(tab: LinuxTab, selected: Boolean, onClick: () -> Unit) {
+@Composable private fun LinuxDockGlyph(tab: LinuxTab, selected: Boolean) {
     val ink = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
-    val fill = if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    Box(Modifier.size(52.dp).background(fill, RoundedCornerShape(18.dp))
-        .semantics { contentDescription = tab.name.lowercase().replaceFirstChar { it.uppercase() } }
-        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(25.dp)) {
             val u = size.width / 24f
             val stroke = 2.2f * u
@@ -352,7 +351,6 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                         androidx.compose.ui.geometry.CornerRadius(2 * u), style = Stroke(stroke))
             }
         }
-    }
 }
 
 @Composable private fun LinuxPowerIcon(onClick: () -> Unit) {

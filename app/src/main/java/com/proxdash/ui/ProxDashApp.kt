@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import com.proxdash.data.AppSettings
 import com.proxdash.data.AnimationChoice
 import com.proxdash.data.BackgroundChoice
@@ -168,7 +169,6 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
             contentColor = MaterialTheme.colorScheme.onBackground) {
             if (landscape) {
                 Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                    NavigationRail(selected, onSelect = { selectedName = it.name; selectedGuestKey = null })
                     Page(selected, settings, repository, savedConfig, connectionStore, live, selectedGuest, detail,
                         power, onPower = { target, action -> appScope.launch { dashboard.runPower(target, action) } },
                         taskLog, onTaskLog = { upid -> appScope.launch { dashboard.loadTaskLog(upid) } },
@@ -178,7 +178,7 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
                         requestedAppId, onAppConsumed = { requestedAppId = null },
                         onOpenApp = { requestedAppId = it; selectedName = Section.APPS.name },
                         effectsTier = effectsTier, onAppPanelVisibility = { appPanelOpen = it },
-                        modifier = Modifier.weight(1f))
+                        modifier = Modifier.weight(1f).padding(start = 76.dp))
                 }
             } else {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -191,11 +191,15 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
                         requestedAppId, onAppConsumed = { requestedAppId = null },
                         onOpenApp = { requestedAppId = it; selectedName = Section.APPS.name },
                         effectsTier = effectsTier, onAppPanelVisibility = { appPanelOpen = it },
-                        modifier = Modifier.weight(1f))
-                    BottomNavigation(selected, onSelect = { selectedName = it.name; selectedGuestKey = null })
+                        modifier = Modifier.weight(1f).padding(bottom = 72.dp))
                 }
             }
         }
+        if (!appPanelOpen) FloatingDock(Section.entries.filter { it != Section.SETTINGS }, selected,
+            vertical = landscape, label = { it.title }, icon = { NavIcon(it) },
+            onSelect = { selectedName = it.name; selectedGuestKey = null },
+            modifier = Modifier.align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing).padding(8.dp))
         if (!appPanelOpen) SettingsCornerButton(selected == Section.SETTINGS,
             onClick = {
                 if (selected == Section.SETTINGS) selectedName = returnSectionName
@@ -355,8 +359,13 @@ private fun Page(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
-            if (section == Section.OVERVIEW) OverviewHero(config, live)
-            else Text(section.title, style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp), fontWeight = FontWeight.Light)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                DashboardClock(settings.palette)
+                if (section == Section.OVERVIEW) OverviewHero(config, live)
+                else Text(section.title, style = MaterialTheme.typography.headlineLarge.copy(
+                    fontSize = if (LocalConfiguration.current.screenWidthDp < 420) 28.sp else 34.sp),
+                    fontWeight = FontWeight.Light)
+            }
         }
         if (section == Section.SETTINGS) {
             item { SettingsIntro() }
@@ -472,11 +481,12 @@ private fun OverviewHero(config: ServerConfig, live: DashboardState) {
         live.loading -> "Connecting"
         else -> "Unavailable"
     }
-    Column(Modifier.fillMaxWidth().padding(end = 72.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(DateFormat.getDateInstance(DateFormat.FULL).format(Date()),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text("Your server, at a glance", style = MaterialTheme.typography.headlineLarge.copy(fontSize = 38.sp),
-            fontWeight = FontWeight.Light)
+    val compact = LocalConfiguration.current.screenWidthDp < 420
+    Column(Modifier.fillMaxWidth().padding(end = if (compact) 0.dp else 72.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Text("Your server, at a glance", style = MaterialTheme.typography.headlineLarge.copy(
+            fontSize = if (compact) 28.sp else 38.sp), fontWeight = FontWeight.Light,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(config.displayName, color = MaterialTheme.colorScheme.onBackground)
             Text(state, Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f), CircleShape)
