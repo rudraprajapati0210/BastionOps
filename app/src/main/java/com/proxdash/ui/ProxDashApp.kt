@@ -13,6 +13,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -130,6 +132,7 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
     var selectedGuestKey by rememberSaveable { mutableStateOf<String?>(null) }
     var requestedAppId by rememberSaveable { mutableStateOf<String?>(null) }
     var editingConnection by rememberSaveable { mutableStateOf(false) }
+    var editingTiles by rememberSaveable { mutableStateOf(false) }
     val selected = Section.entries.firstOrNull { it.name == selectedName } ?: Section.OVERVIEW
     LaunchedEffect(selected) { if (selected != Section.APPS) appPanelOpen = false }
     val selectedGuest = live.snapshot?.guests?.firstOrNull { "${it.type}-${it.vmid}" == selectedGuestKey }
@@ -137,6 +140,7 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
         if (selectedGuest != null) dashboard.loadDetail(selectedGuest)
     }
     BackHandler(enabled = selectedGuestKey != null) { selectedGuestKey = null }
+    BackHandler(selected == Section.SETTINGS) { selectedName = returnSectionName }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     val savedConfig = config
@@ -178,7 +182,8 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
                         requestedAppId, onAppConsumed = { requestedAppId = null },
                         onOpenApp = { requestedAppId = it; selectedName = Section.APPS.name },
                         effectsTier = effectsTier, onAppPanelVisibility = { appPanelOpen = it },
-                        modifier = Modifier.weight(1f).padding(start = 76.dp))
+                        editingTiles = editingTiles,
+                        modifier = Modifier.weight(1f).padding(start = if (appPanelOpen) 0.dp else 76.dp))
                 }
             } else {
                 Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -191,11 +196,12 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
                         requestedAppId, onAppConsumed = { requestedAppId = null },
                         onOpenApp = { requestedAppId = it; selectedName = Section.APPS.name },
                         effectsTier = effectsTier, onAppPanelVisibility = { appPanelOpen = it },
-                        modifier = Modifier.weight(1f).padding(bottom = 72.dp))
+                        editingTiles = editingTiles,
+                        modifier = Modifier.weight(1f).padding(bottom = if (appPanelOpen) 0.dp else 76.dp))
                 }
             }
         }
-        if (!appPanelOpen) FloatingDock(Section.entries.filter { it != Section.SETTINGS }, selected,
+        if (!appPanelOpen) FloatingDock(Section.entries.filter { it != Section.SETTINGS }, if (selected == Section.SETTINGS) Section.valueOf(returnSectionName) else selected,
             vertical = landscape, label = { it.title }, icon = { NavIcon(it) },
             onSelect = { selectedName = it.name; selectedGuestKey = null },
             modifier = Modifier.align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
@@ -207,36 +213,11 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
                 selectedGuestKey = null
             }, Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing)
                 .padding(top = 12.dp, end = 16.dp))
+        if (!appPanelOpen && selected == Section.OVERVIEW) TileEditButton(editingTiles,
+            onClick = { editingTiles = !editingTiles },
+            modifier = Modifier.align(Alignment.TopEnd).windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(top = 12.dp, end = 76.dp))
         }
-        }
-    }
-}
-
-@Composable
-private fun NavigationRail(selected: Section, onSelect: (Section) -> Unit) {
-    Column(
-        Modifier.width(132.dp).fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f))
-            .padding(vertical = 8.dp, horizontal = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text("PD", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.height(6.dp))
-        Section.entries.filter { it != Section.SETTINGS }.forEach { item ->
-            NavItem(item, item == selected, onSelect, Modifier.fillMaxWidth())
-        }
-    }
-}
-
-@Composable
-private fun BottomNavigation(selected: Section, onSelect: (Section) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.62f))
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-    ) {
-        Section.entries.filter { it != Section.SETTINGS }.forEach { item ->
-            NavItem(item, item == selected, onSelect, Modifier.weight(1f),
-                if (item == Section.STATISTICS) "Stats" else item.title)
         }
     }
 }
@@ -247,7 +228,7 @@ private fun SettingsCornerButton(selected: Boolean, onClick: () -> Unit, modifie
     val fill = if (selected) MaterialTheme.colorScheme.primaryContainer else
         MaterialTheme.colorScheme.surfaceContainerHigh
     Box(modifier.size(52.dp).background(fill, CircleShape)
-        .semantics { contentDescription = "Settings" }.clickable(onClick = onClick),
+        .semantics { contentDescription = "Settings" }.cleanTap(onClick),
         contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(24.dp)) {
             val center = Offset(size.width / 2f, size.height / 2f)
@@ -264,23 +245,6 @@ private fun SettingsCornerButton(selected: Boolean, onClick: () -> Unit, modifie
                         center.y + kotlin.math.sin(angle).toFloat() * b),
                     strokeWidth = 2.2.dp.toPx())
             }
-        }
-    }
-}
-
-@Composable
-private fun NavItem(item: Section, selected: Boolean, onSelect: (Section) -> Unit, modifier: Modifier, label: String = item.title) {
-    val duration = LocalMotionPolicy.current.durationMs
-    val container by animateColorAsState(
-        if (selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        animationSpec = tween(duration), label = "navigation pill")
-    TextButton(onClick = { onSelect(item) }, modifier = modifier.height(52.dp), contentPadding = PaddingValues(0.dp)) {
-        Column(
-            Modifier.fillMaxWidth().background(container, RoundedCornerShape(20.dp)).padding(vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            NavIcon(item)
-            Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 1)
         }
     }
 }
@@ -339,30 +303,31 @@ private fun Page(
     onSelectGuest: (GuestSnapshot) -> Unit, onGuestBack: () -> Unit,
     onEditConnection: () -> Unit, requestedAppId: String?, onAppConsumed: () -> Unit,
     onOpenApp: (String) -> Unit, effectsTier: EffectsTier,
-    onAppPanelVisibility: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    onAppPanelVisibility: (Boolean) -> Unit, editingTiles: Boolean, modifier: Modifier = Modifier,
 ) {
     if (section == Section.VMS && selectedGuest != null) {
-        GuestDetailPage(selectedGuest, config.nodeName, detail, live.history, power, onPower, onGuestBack, modifier)
+        GuestDetailPage(selectedGuest, config.nodeName, detail, live.history, power, onPower, onGuestBack, modifier.wipe(selectedGuest.vmid))
         return
     }
     if (section == Section.APPS) {
         AppsPage(config, connectionStore, live, power, onPower, requestedAppId, onAppConsumed,
-            onAppPanelVisibility, modifier)
+            onAppPanelVisibility, modifier.wipe(section))
         return
     }
     val scope = rememberCoroutineScope()
     val listState = remember(section) { LazyListState() }
     LazyColumn(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().wipe(section),
         state = listState,
-        contentPadding = PaddingValues(start = 24.dp, top = 24.dp, end = 24.dp, bottom = 36.dp),
+        contentPadding = PaddingValues(start = 10.dp, top = 18.dp, end = 12.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                DashboardClock(settings.palette)
+                Box(Modifier.padding(end = 106.dp)) { DashboardClock(settings.palette) }
                 if (section == Section.OVERVIEW) OverviewHero(config, live)
-                else Text(section.title, style = MaterialTheme.typography.headlineLarge.copy(
+                else Text(section.title, modifier = Modifier.padding(end = 72.dp),
+                    style = MaterialTheme.typography.headlineLarge.copy(
                     fontSize = if (LocalConfiguration.current.screenWidthDp < 420) 28.sp else 34.sp),
                     fontWeight = FontWeight.Light)
             }
@@ -381,64 +346,13 @@ private fun Page(
                     AddressMode.entries.map { it to it.name.lowercase() }, config.addressMode,
                     onChoose = { scope.launch { connectionStore.setAddressMode(it) } })
             }
-            item {
-                ChoiceCard("Orientation", "Choose how ProxDash sits on your screen.",
-                    OrientationChoice.entries.map { it to it.displayName() }, settings.orientation,
-                    onChoose = { scope.launch { repository.setOrientation(it) } })
-            }
-            item {
-                ToggleCard("Keep screen on", "Prevent the display from timing out while ProxDash is open.",
-                    settings.keepScreenOn) { scope.launch { repository.setKeepScreenOn(it) } }
-            }
-            item {
-                ChoiceCard("Dim after inactivity", "Lower brightness after no touch activity; the screen stays on.",
-                    listOf(0 to "Off", 1 to "1 min", 5 to "5 min", 10 to "10 min", 30 to "30 min"),
-                    settings.dimAfterMinutes, onChoose = { scope.launch { repository.setDimAfterMinutes(it) } })
-            }
-            item {
-                ToggleCard("Immersive full screen", "Hide system bars; swipe from an edge to reveal them.",
-                    settings.immersive) { scope.launch { repository.setImmersive(it) } }
-            }
-            item {
-                ChoiceCard("Theme", "Choose the display brightness and system behavior.",
-                    ThemeChoice.entries.map { it to it.displayName() }, settings.theme,
-                    onChoose = { scope.launch { repository.setTheme(it) } })
-            }
-            item {
-                ChoiceCard("Colour palette", "Pantone-inspired tones, or your Android system colours.",
-                    PaletteChoice.entries.filter { it != PaletteChoice.MATERIAL_YOU || android.os.Build.VERSION.SDK_INT >= 31 }
-                        .map { it to it.displayName() }, settings.palette,
-                    onChoose = { scope.launch { repository.setPalette(it) } })
-            }
-            item {
-                ToggleCard("Liquid glass", "Translucent, theme-aware panels and dock.",
-                    settings.glassEnabled) { scope.launch { repository.setGlassEnabled(it) } }
-            }
-            item {
-                ChoiceCard("Live background", "Soft palette colours drift behind the dashboard.",
-                    BackgroundChoice.entries.map { it to it.displayName() }, settings.background,
-                    onChoose = { scope.launch { repository.setBackground(it) } })
-            }
-            item {
-                ChoiceCard("Effects quality", "Auto adapts to memory, battery and frame times. Current: ${effectsTier.name.lowercase()}.",
-                    EffectsChoice.entries.map { it to it.displayName() }, settings.effects,
-                    onChoose = { scope.launch { repository.setEffects(it) } })
-            }
-            item {
-                ChoiceCard("Animations", "Off also follows Android's remove-animations setting.",
-                    AnimationChoice.entries.map { it to it.displayName() }, settings.animations,
-                    onChoose = { scope.launch { repository.setAnimations(it) } })
-            }
-            item {
-                ChoiceCard("Refresh interval", "How often live data updates.",
-                    listOf(2 to "2 s", 5 to "5 s", 10 to "10 s", 30 to "30 s", 60 to "60 s"),
-                    settings.refreshSeconds, onChoose = { scope.launch { repository.setRefreshSeconds(it) } })
-            }
+            item { SharedSettings(settings, repository, effectsTier) }
         } else {
             if (section == Section.OVERVIEW) {
-                item { OverviewStatus(config, live) }
+                if (live.snapshot == null || live.stale) item { OverviewStatus(config, live) }
                 if (live.snapshot != null) {
-                    item { OverviewMetrics(live) }
+                    item { OverviewMetrics(live, settings, repository, editingTiles,
+                        onResize = { id, size -> scope.launch { repository.setTileSize(id, size) } }) }
                 }
                 item { FavoriteApps(onOpenApp) }
                 item {
@@ -481,19 +395,11 @@ private fun OverviewHero(config: ServerConfig, live: DashboardState) {
         live.loading -> "Connecting"
         else -> "Unavailable"
     }
-    val compact = LocalConfiguration.current.screenWidthDp < 420
-    Column(Modifier.fillMaxWidth().padding(end = if (compact) 0.dp else 72.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text("Your server, at a glance", style = MaterialTheme.typography.headlineLarge.copy(
-            fontSize = if (compact) 28.sp else 38.sp), fontWeight = FontWeight.Light,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(config.displayName, color = MaterialTheme.colorScheme.onBackground)
-            Text(state, Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f), CircleShape)
-                .padding(horizontal = 12.dp, vertical = 5.dp),
-                color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.labelMedium)
-        }
-    }
+    val snap = live.snapshot
+    Text(listOfNotNull(config.displayName, state, snap?.endpoint?.name,
+        snap?.host?.uptimeSeconds?.let { "Up ${it / 3600}h" },
+        snap?.let { "${it.runningGuests} running · ${it.stoppedGuests} stopped" }).joinToString(" · "),
+        style = MaterialTheme.typography.bodySmall)
 }
 
 @Composable
@@ -515,19 +421,43 @@ private fun OverviewStatus(config: ServerConfig, live: DashboardState) {
 }
 
 @Composable
-private fun OverviewMetrics(live: DashboardState) {
+private fun OverviewMetrics(live: DashboardState, settings: AppSettings, repository: SettingsRepository, editing: Boolean,
+    onResize: (String, com.proxdash.data.TileSize) -> Unit) {
     val snapshot = live.snapshot ?: return
-    SettingsCard("At a glance", "Live node status and guest counts") {
-        val host = snapshot.host
-        MetricGauge("CPU", host.cpuFraction, host.cpuFraction?.let { String.format(Locale.getDefault(), "%.1f%%", it * 100) } ?: "No data")
-        MetricGauge("Memory", host.memory.used?.toDouble()?.div(host.memory.total?.takeIf { it > 0 }?.toDouble() ?: Double.NaN), usageText(host.memory.used, host.memory.total))
-        MetricGauge("Root storage", host.rootDisk.used?.toDouble()?.div(host.rootDisk.total?.takeIf { it > 0 }?.toDouble() ?: Double.NaN), usageText(host.rootDisk.used, host.rootDisk.total))
-        Text("Uptime · ${host.uptimeSeconds?.let { "${it / 86_400}d ${(it % 86_400) / 3_600}h" } ?: "No data"}")
-        Text("Guests · ${snapshot.runningGuests} running · ${snapshot.stoppedGuests} stopped")
-    }
-    SettingsCard("CPU trend", "${live.history.size} recent live samples · newest at ${DateFormat.getTimeInstance().format(Date(snapshot.updatedAtMillis))}") {
-        CpuMiniGraph(live.history)
-    }
+    val host = snapshot.host
+    fun percent(value: Double?) = value?.takeIf { it.isFinite() }?.let {
+        String.format(Locale.getDefault(), "%.1f%%", it * 100)
+    } ?: "Unavailable"
+    val cpuHistory = live.history.mapNotNull { it.host.cpuFraction?.takeIf { v -> v.isFinite() } }
+    val cpu = percent(host.cpuFraction)
+    val tiles = listOf(
+        MetricTile("cpu", "CPU", cpu, listOf(
+            "Current" to cpu, "Average · observed" to percent(cpuHistory.takeIf { it.isNotEmpty() }?.average()),
+            "Peak · observed" to percent(cpuHistory.maxOrNull()),
+            "Threads" to (host.cpuThreads?.toString() ?: "Unavailable"),
+            "Per-core usage" to "Not exposed by Proxmox API",
+            "Power" to "Not exposed by Proxmox API"),
+            detailGraph = { CpuMiniGraph(live.history) }),
+        MetricTile("ram", "RAM", usageText(host.memory.used, host.memory.total), listOf(
+            "Used / total" to usageText(host.memory.used, host.memory.total),
+            "Peak used · observed" to (live.history.mapNotNull { it.host.memory.used }.maxOrNull()
+                ?.let { usageText(it, host.memory.total) } ?: "Unavailable")), detailGraph = {
+                MiniGraph(live.history.map { it.updatedAtMillis to ratio(it.host.memory.used?.toDouble(), it.host.memory.total?.toDouble()) }) }),
+        MetricTile("storage", "Storage", usageText(host.rootDisk.used, host.rootDisk.total), listOf(
+            "Root used / total" to usageText(host.rootDisk.used, host.rootDisk.total),
+            "Storage pools" to (snapshot.storage?.size?.toString() ?: "Unavailable")),
+            drives = listOf(DriveUsage("Root", host.rootDisk.used, host.rootDisk.total)) +
+                snapshot.storage.orEmpty().map { DriveUsage(it.name, it.usage.used, it.usage.total) } +
+                snapshot.disks.orEmpty().map { DriveUsage(it.name + " · " + it.model.orEmpty(), null, it.size) }),
+        MetricTile("temperature", "Temperature", "Unavailable", listOf(
+            "CPU / GPU / SSD sensors" to "Not exposed by Proxmox API",
+            "Average / peak / low" to "Unavailable without sensor readings")),
+        MetricTile("network", "Network", rateText(snapshot.hostRrd?.value("netin")), listOf(
+            "Receive" to rateText(snapshot.hostRrd?.value("netin")),
+            "Transmit" to rateText(snapshot.hostRrd?.value("netout")),
+            "Source" to "Proxmox RRD")),
+    )
+    MetricTileGrid(tiles, settings.tileSizes, editing, repository, settings.order, onResize)
 }
 
 @Composable
@@ -552,7 +482,7 @@ private fun CpuMiniGraph(history: List<com.proxdash.data.LiveSnapshot>) {
 }
 
 @Composable
-private fun MiniGraph(rawPoints: List<Pair<Long, Double?>>, fixedMax: Double? = 1.0,
+internal fun MiniGraph(rawPoints: List<Pair<Long, Double?>>, fixedMax: Double? = 1.0,
                       emptyMessage: String = "Waiting for another live sample",
                       valueLabel: (Double?) -> String = { value ->
                           if (value == null) "No data" else if (fixedMax == 1.0) String.format(Locale.getDefault(), "%.1f%%", value * 100)
@@ -613,7 +543,7 @@ private fun MiniGraph(rawPoints: List<Pair<Long, Double?>>, fixedMax: Double? = 
     }
 }
 
-private fun usageText(used: Long?, total: Long?): String =
+internal fun usageText(used: Long?, total: Long?): String =
     if (used == null || total == null) "No data"
     else String.format(Locale.getDefault(), "%.1f / %.1f GiB", used / 1_073_741_824.0, total / 1_073_741_824.0)
 
@@ -1120,10 +1050,12 @@ internal fun ToggleCard(title: String, detail: String, checked: Boolean, onChang
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> ChoiceCard(title: String, detail: String, choices: List<Pair<T, String>>, selected: T, onChoose: (T) -> Unit) {
     SettingsCard(title, detail) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
             choices.forEach { (value, label) ->
                 FilterChip(selected = value == selected, onClick = { onChoose(value) }, label = { Text(label) })
             }
@@ -1133,7 +1065,7 @@ internal fun <T> ChoiceCard(title: String, detail: String, choices: List<Pair<T,
 
 @Composable
 internal fun SettingsCard(title: String, detail: String, onClick: (() -> Unit)? = null, content: @Composable () -> Unit) {
-    Card(modifier = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick),
+    Card(modifier = (if (onClick == null) Modifier else Modifier.cleanTap(onClick)).glass(RoundedCornerShape(24.dp)),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         border = if (LocalGlassEnabled.current) BorderStroke(1.dp,
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)) else null,

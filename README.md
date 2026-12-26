@@ -13,6 +13,12 @@ A native Android dashboard for a Proxmox VE server or a Linux computer, its reso
 
 These emulator captures show a deliberately unreachable **sample** node. Live values appear when your server is connected. The light and dark mesh backgrounds are native Compose animations; Auto effects may hold them still on a slow device.
 
+## Customising Overview
+
+Choose **Settings → Liquid glass** to add tinted highlights to your current palette. Use the pencil to resize tiles by tapping or drag them into a new order. Finish with the check mark. Small tiles fit the most readings on screen. Larger fonts and tiles can require scrolling.
+
+Tap a metric outside edit mode to open its detail page. Linux readings depend on readable kernel sensors. CPU power uses energy deltas over time. Proxmox node status provides aggregate CPU and memory but this connection does not supply per-core readings, power or temperature. Storage pies represent filesystem or pool usage, never temperature.
+
 ## Features
 
 - **Linux (beta):** choose Ubuntu / Linux during setup, connect over SSH with a password and a confirmed SHA-256 host-key fingerprint. The four-icon dock opens Overview (CPU, RAM, temperature graph, network), Storage, Processes (with Docker and diagnostic console selectors), and Apps. Docker permission errors trigger a sudo retry using the saved SSH password; a different sudo password is not yet supported. Running containers appear automatically in Apps, with open links when Docker publishes a web port. Linux Settings includes orientation and appearance choices. The top-right power control requires a continuous three-second hold before sending a sudo shutdown command. Linux SSH has parser tests and a successful Android build, but has not been exercised against a real Linux host yet. SSH key login and arbitrary terminal commands are not implemented.
@@ -34,7 +40,7 @@ These emulator captures show a deliberately unreachable **sample** node. Live va
 - A reachable Proxmox VE HTTPS endpoint, usually port 8006, or a Linux computer with SSH enabled. The Linux account needs permission to read system metrics and access Docker to list containers.
 - To build: Android SDK platform **37.1**, JDK 17 or newer and the included Gradle wrapper.
 
-Download the updated debug APK from the [v0.2.0-beta.4 release](https://github.com/rudraprajapati0210/ProxDash/releases/tag/v0.2.0-beta.4), or build and install the current source locally. The older v0.1.0 APK does not include Linux setup.
+Download the updated debug APK from the [v0.2.0-beta.5 release](https://github.com/rudraprajapati0210/ProxDash/releases/tag/v0.2.0-beta.5), or build and install the current source locally. The older v0.1.0 APK does not include Linux setup.
 
 ```powershell
 ./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug

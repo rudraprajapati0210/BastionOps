@@ -12,12 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import com.proxdash.data.PaletteChoice
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 @Composable
 internal fun DashboardClock(palette: PaletteChoice) {
@@ -29,11 +29,12 @@ internal fun DashboardClock(palette: PaletteChoice) {
         }
     }
     val matrix = palette == PaletteChoice.MATRIX
+    val locale = LocalConfiguration.current.locales[0]
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(now)),
+        if (LocalConfiguration.current.screenWidthDp >= 490) Text(SimpleDateFormat("EEE, MMM d", locale).format(Date(now)),
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(now)),
+        Text(SimpleDateFormat("HH:mm:ss", locale).format(Date(now)),
             style = MaterialTheme.typography.labelLarge,
             fontFamily = if (matrix) FontFamily.Monospace else FontFamily.Default,
             fontWeight = if (matrix) FontWeight.Bold else FontWeight.Medium,

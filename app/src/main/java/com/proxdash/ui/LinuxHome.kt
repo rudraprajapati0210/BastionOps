@@ -113,21 +113,29 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
     var processView by remember { mutableStateOf(ProcessView.PROCESSES) }
     var showSettings by remember { mutableStateOf(false) }
     var showPower by remember { mutableStateOf(false) }
+    var editingTiles by remember { mutableStateOf(false) }
     BackHandler(showSettings) { showSettings = false }
     var powerBusy by remember { mutableStateOf(false) }
     var powerMessage by remember { mutableStateOf<String?>(null) }
     var temperatures by remember(config.localAddress) { mutableStateOf<List<Double?>>(emptyList()) }
+    var recentSamples by remember(config.localAddress) { mutableStateOf<List<LinuxSample>>(emptyList()) }
+    var times by remember(config.localAddress) { mutableStateOf<List<Long>>(emptyList()) }
+    var powerSamples by remember(config.localAddress) { mutableStateOf<List<Double?>>(emptyList()) }
     LaunchedEffect(config, settings.refreshSeconds, visible) {
         if (!visible) return@LaunchedEffect
         while (true) {
             try {
                 val secret = store.secretFor(config).orEmpty()
                 val next = ssh.sample(config.localAddress, config.username, secret, config.sshFingerprint)
+                val now = SystemClock.elapsedRealtime()
+                times = (times + System.currentTimeMillis()).takeLast(60)
+                powerSamples = (powerSamples + next.cpuPowerWatts(sample, (now - sampledAt) / 1000.0)).takeLast(60)
                 previous = sample
                 previousAt = sampledAt
                 sample = next
+                recentSamples = (recentSamples + next).takeLast(60)
                 temperatures = (temperatures + next.temperatureC).takeLast(60)
-                sampledAt = SystemClock.elapsedRealtime()
+                sampledAt = now
                 error = null
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message ?: "SSH refresh failed." }
@@ -138,8 +146,8 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
     Surface(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing), color = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onBackground) { Box(Modifier.fillMaxSize()) {
         LiveBackground(com.proxdash.data.backgroundBudget(settings.background,
-            com.proxdash.data.EffectsTier.FULL, settings.animations, true), visible, settings.palette)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(
+            effectsTier, settings.animations, LocalMotionPolicy.current.durationMs > 0), visible, settings.palette)
+        LazyColumn(Modifier.fillMaxSize().wipe(tab), state = remember(tab) { androidx.compose.foundation.lazy.LazyListState() }, contentPadding = PaddingValues(
             start = if (landscape) 84.dp else 16.dp, top = 16.dp, end = 16.dp,
             bottom = if (landscape) 16.dp else 84.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -148,14 +156,16 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     Column(Modifier.weight(1f)) {
                         DashboardClock(settings.palette)
                         Text("${config.displayName} / Linux",
-                            style = if (LocalConfiguration.current.screenWidthDp < 420)
+                            style = if (LocalConfiguration.current.screenWidthDp < 620)
                                 MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(sample?.hostname ?: config.localAddress,
+                        if (LocalConfiguration.current.screenHeightDp >= 360) Text(sample?.hostname ?: config.localAddress,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (tab == LinuxTab.OVERVIEW) TileEditButton(editingTiles,
+                            onClick = { editingTiles = !editingTiles })
                         LinuxPowerIcon { powerMessage = null; showPower = true }
                         LinuxSettingsIcon { showSettings = true }
                     }
@@ -170,35 +180,77 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             val current = sample
             if (current != null) when (tab) {
                 LinuxTab.OVERVIEW -> {
-                    item { LinuxMetric("CPU", current.cpuPercent(previous)?.let { "${fmt(it)}%" } ?: "Collecting sample…",
-                        current.cpuPercent(previous)?.div(100)) }
-                    item { LinuxMetric("RAM", "${bytes(current.memoryTotal - current.memoryAvailable)} / ${bytes(current.memoryTotal)}",
-                        if (current.memoryTotal > 0) (current.memoryTotal - current.memoryAvailable).toDouble() / current.memoryTotal else null) }
-                    item { LinuxCard {
-                        Text("System", style = MaterialTheme.typography.titleLarge)
-                        Text("Kernel ${current.kernel}  ·  Up ${current.uptimeSeconds / 3600} h")
-                        current.cpuModel?.let { Text("$it  ·  ${current.cpuCores ?: "?"} cores") }
-                        current.load?.let { Text("Load $it") }
-                        Text("Temperature ${current.temperatureC?.let { "${fmt(it)} °C" } ?: "Unavailable"}")
-                        if (current.swapTotal > 0) Text("Swap ${bytes(current.swapTotal - current.swapFree)} / ${bytes(current.swapTotal)}")
-                        Text("${current.disks.size} storage mounts  ·  ${current.containers.size} running containers")
-                    } }
-                    item { LinuxCard {
-                        Text("Temperature history", style = MaterialTheme.typography.titleLarge)
-                        Text(current.temperatureC?.let { "${fmt(it)} °C" } ?: "Sensor unavailable")
-                        if (temperatures.any { it != null }) TemperatureGraph(temperatures)
-                        else Text("Linux did not expose a readable temperature sensor.")
-                    } }
                     val elapsed = (sampledAt - previousAt) / 1000.0
                     val rates = current.networkRates(previous, elapsed).associateBy { it.first }
-                    if (current.network.isNotEmpty()) item { LinuxCard {
-                        Text("Network", style = MaterialTheme.typography.titleLarge)
-                        current.network.forEach { network ->
-                            val rate = rates[network.name]?.second
-                            Text("${network.name}: " + (if (rate == null) "Collecting rate…" else
-                                "↓ ${bytes(rate.first.toLong())}/s  ↑ ${bytes(rate.second.toLong())}/s"))
+                    val cpuRates = recentSamples.zipWithNext().mapNotNull { (a, b) -> b.cpuPercent(a) }
+                    val tempValues = temperatures.filterNotNull()
+                    val watts = current.cpuPowerWatts(previous, elapsed)
+                    val validPower = powerSamples.filterNotNull()
+                    val coreHistory = recentSamples.zipWithNext().flatMap { (a,b) -> b.corePercents(a) }.groupBy { it.first }
+                    val coreDetails = current.corePercents(previous).map { (name, value) ->
+                        val history = coreHistory[name].orEmpty().mapNotNull { it.second }
+                        name to (value?.let { "${fmt(it)}%" } ?: "Collecting…") +
+                            (history.takeIf { it.isNotEmpty() }?.let {
+                                " · avg ${fmt(it.average())}% · peak ${fmt(it.max())}%"
+                            } ?: "")
+                    }
+                    val sensorDetails = current.sensors.map { sensor ->
+                        val history = recentSamples.mapNotNull { observed ->
+                            observed.sensors.firstOrNull { it.name == sensor.name }?.temperatureC
                         }
-                    } }
+                        sensor.name to ("${fmt(sensor.temperatureC)} °C" +
+                            (history.takeIf { it.isNotEmpty() }?.let {
+                                " · avg ${fmt(it.average())} · low ${fmt(it.min())} · peak ${fmt(it.max())} °C"
+                            } ?: ""))
+                    }
+                    val rx = rates.values.sumOf { it.second.first }.takeIf { rates.isNotEmpty() }
+                    val tx = rates.values.sumOf { it.second.second }.takeIf { rates.isNotEmpty() }
+                    val tiles = listOf(
+                        MetricTile("cpu", "CPU", current.cpuPercent(previous)?.let { "${fmt(it)}%" } ?: "Collecting…",
+                            listOf("Model" to (current.cpuModel ?: "Unavailable"),
+                                "Cores" to (current.cpuCores?.toString() ?: "Unavailable"),
+                                "Average · observed" to (cpuRates.takeIf { it.isNotEmpty() }?.average()?.let { "${fmt(it)}%" } ?: "Unavailable"),
+                                "Peak · observed" to (cpuRates.maxOrNull()?.let { "${fmt(it)}%" } ?: "Unavailable"),
+                                "Power · RAPL" to (watts?.let { "${fmt(it)} W" } ?: "Sensor unavailable"),
+                                "Power average · observed" to (validPower.takeIf { it.isNotEmpty() }
+                                    ?.average()?.let { "${fmt(it)} W" } ?: "Unavailable"),
+                                "Power peak · observed" to (validPower.maxOrNull()?.let { "${fmt(it)} W" }
+                                    ?: "Unavailable")) +
+                                (if (coreDetails.isEmpty()) listOf("Per-core usage" to "Unavailable from /proc/stat")
+                                else coreDetails) + listOf("Kernel" to current.kernel, "Uptime" to "${current.uptimeSeconds / 60} min", "Load" to (current.load ?: "Unavailable")),
+                            detailGraph = { MiniGraph(recentSamples.zipWithNext().mapIndexed { i, (a,b) -> times[i + 1] to b.cpuPercent(a)?.div(100) }) }),
+                        MetricTile("ram", "RAM", "${bytes(current.memoryTotal - current.memoryAvailable)} / ${bytes(current.memoryTotal)}",
+                            listOf("Used" to bytes(current.memoryTotal - current.memoryAvailable),
+                                "Available" to bytes(current.memoryAvailable),
+                                "Allocated" to bytes(current.memoryTotal), "Swap" to bytes(current.swapTotal - current.swapFree)),
+                            detailGraph = { MiniGraph(recentSamples.mapIndexed { i, a -> times[i] to
+                                a.memoryTotal.takeIf { it > 0 }?.let { 1.0 - a.memoryAvailable.toDouble() / it } }) }),
+                        MetricTile("temperature", "Temperature",
+                            current.temperatureC?.let { "${fmt(it)} °C" } ?: "Unavailable",
+                            listOf("Current · hottest observed sensor" to (current.temperatureC?.let { "${fmt(it)} °C" } ?: "Unavailable"),
+                                "Average · observed" to (tempValues.takeIf { it.isNotEmpty() }?.average()?.let { "${fmt(it)} °C" } ?: "Unavailable"),
+                                "Peak · observed" to (tempValues.maxOrNull()?.let { "${fmt(it)} °C" } ?: "Unavailable"),
+                                "Low · observed" to (tempValues.minOrNull()?.let { "${fmt(it)} °C" } ?: "Unavailable"),
+                                "Sensor count" to current.sensors.size.toString()) +
+                                (if (sensorDetails.isEmpty()) listOf("Per-device sensors" to "No readable sysfs sensors")
+                                else sensorDetails),
+                            detailGraph = { if (tempValues.size >= 2) TemperatureGraph(temperatures) else Text("Waiting for two sensor readings") }),
+                        MetricTile("storage", "Storage", if (current.disks.size == 1) "1 mount" else "${current.disks.size} mounts",
+                            current.drives.map { it.name to "${it.model.orEmpty()} · ${bytes(it.size)}" },
+                            drives = current.disks.map { disk ->
+                                val device = disk.source.substringAfterLast('/')
+                                val sensor = current.sensors.filter { it.device != null &&
+                                    (device == it.device || device.matches(Regex(Regex.escape(it.device) + "(n[0-9]+)?p?[0-9]+"))) }
+                                    .maxOfOrNull { it.temperatureC }
+                                DriveUsage("${disk.source} · ${disk.mount}", disk.used, disk.size, sensor)
+                            }),
+                        MetricTile("network", "Network", rx?.let(::rateBytes) ?: "Collecting…",
+                            listOf("Receive" to (rx?.let(::rateBytes) ?: "Unavailable"),
+                                "Transmit" to (tx?.let(::rateBytes) ?: "Unavailable")) +
+                                current.network.map { it.name to "↓ ${bytes(it.received)}  ↑ ${bytes(it.sent)}" }),
+                    )
+                    item { MetricTileGrid(tiles, settings.tileSizes, editingTiles, repository, settings.order,
+                        onResize = { id, size -> scope.launch { repository.setTileSize(id, size) } }) }
                 }
                 LinuxTab.STORAGE -> {
                     items(current.drives) { drive -> LinuxCard {
@@ -275,7 +327,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             icon = { LinuxDockGlyph(it, it == tab) }, onSelect = { tab = it },
             modifier = Modifier.align(if (landscape) Alignment.CenterStart else Alignment.BottomCenter)
                 .padding(8.dp))
-        if (showSettings) Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        if (showSettings) Surface(Modifier.fillMaxSize().wipe("settings"), color = MaterialTheme.colorScheme.background) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 item { Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -289,10 +341,10 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                 item { SharedSettings(settings, repository, effectsTier) }
             }
         }
-        AnimatedVisibility(showPower, enter = slideInHorizontally { it } + fadeIn(),
-            exit = slideOutHorizontally { it } + fadeOut()) {
-            Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
+        BackHandler(showPower) { if (!powerBusy) showPower = false }
+        if (showPower) {
+            Surface(Modifier.fillMaxSize().wipe("shutdown"), color = MaterialTheme.colorScheme.background) {
+                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("Power off ${sample?.hostname ?: config.displayName}?",
                         style = MaterialTheme.typography.headlineMedium)
@@ -326,7 +378,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
 
 @Composable private fun LinuxDockGlyph(tab: LinuxTab, selected: Boolean) {
     val ink = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
-        Canvas(Modifier.size(25.dp)) {
+    Canvas(Modifier.size(25.dp)) {
             val u = size.width / 24f
             val stroke = 2.2f * u
             when (tab) {
@@ -350,14 +402,14 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     drawRoundRect(ink, Offset(x * u, y * u), Size(9 * u, 9 * u),
                         androidx.compose.ui.geometry.CornerRadius(2 * u), style = Stroke(stroke))
             }
-        }
+    }
 }
 
 @Composable private fun LinuxPowerIcon(onClick: () -> Unit) {
     val ink = MaterialTheme.colorScheme.error
     Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
         RoundedCornerShape(16.dp)).semantics { contentDescription = "Power off server" }
-        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        .cleanTap(onClick), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(25.dp)) {
             drawArc(ink, 135f, 270f, false, style = Stroke(2.5.dp.toPx()))
             drawLine(ink, Offset(size.width / 2, 0f), Offset(size.width / 2, size.height * 0.53f),
@@ -369,32 +421,36 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
 @Composable private fun LinuxSettingsIcon(onClick: () -> Unit) {
     Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f),
         RoundedCornerShape(16.dp)).semantics { contentDescription = "Settings" }
-        .clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        .cleanTap(onClick), contentAlignment = Alignment.Center) {
         Text("⚙", style = MaterialTheme.typography.headlineSmall)
     }
 }
 
 @Composable private fun LinuxHoldPowerButton(enabled: Boolean, onConfirmed: () -> Unit) {
-    val fill = remember { Animatable(0f) }
+    var fill by remember { mutableStateOf(0f) }
     Box(Modifier.background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(22.dp))
         .semantics { contentDescription = "Hold for 3 seconds to power off server" }
         .pointerInput(enabled) {
             detectTapGestures(onPress = {
                 if (enabled) coroutineScope {
                     val job = launch {
-                        fill.animateTo(1f, tween(3000))
+                        val start = SystemClock.elapsedRealtime()
+                        while (SystemClock.elapsedRealtime() - start < 3000L) {
+                            fill = (SystemClock.elapsedRealtime() - start) / 3000f
+                            delay(25)
+                        }
                         onConfirmed()
                     }
                     tryAwaitRelease()
                     job.cancel()
-                    fill.snapTo(0f)
+                    fill = 0f
                 }
             })
         }.padding(horizontal = 26.dp, vertical = 16.dp), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Hold to power off", color = MaterialTheme.colorScheme.onErrorContainer)
             Spacer(Modifier.height(8.dp))
-            LinearProgressIndicator(progress = { fill.value }, modifier = Modifier.width(190.dp))
+            LinearProgressIndicator(progress = { fill }, modifier = Modifier.width(190.dp))
         }
     }
 }
@@ -432,7 +488,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
 }
 
 @Composable private fun LinuxCard(content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    Card(shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(
+    Card(modifier = Modifier.glass(RoundedCornerShape(24.dp)), shape = RoundedCornerShape(24.dp), colors = CardDefaults.cardColors(
         containerColor = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (LocalGlassEnabled.current) 0.5f else 0.68f)),
         border = if (LocalGlassEnabled.current) BorderStroke(1.dp,
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)) else null) {
@@ -441,6 +497,11 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
 }
 
 private fun fmt(value: Double) = String.format(Locale.US, "%.1f", value)
+private fun rateBytes(value: Double): String = when {
+    value >= 1_048_576 -> "${fmt(value / 1_048_576)} MiB/s"
+    value >= 1_024 -> "${fmt(value / 1_024)} KiB/s"
+    else -> "${fmt(value)} B/s"
+}
 private fun bytes(value: Long): String {
     val gib = value / 1_073_741_824.0
     return if (gib >= 1) "${fmt(gib)} GiB" else "${fmt(value / 1_048_576.0)} MiB"

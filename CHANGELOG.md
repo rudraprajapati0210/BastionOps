@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0-beta.5
+
+- Linux and Proxmox share a floating dock, themed clock, glass option and scrollable display settings.
+- Tap the pencil to edit Overview. Tap a tile to cycle through Small, Square and Wide, or drag to reorder. Tap the check mark to finish.
+- Open a metric for full-screen details. CPU and RAM show recent samples. Linux also charts available temperatures, reads per-core usage and reports package power when readable RAPL counters exist.
+- Storage pies show used capacity. Temperature appears separately when a matching sensor is available. Proxmox pools and physical devices are listed separately.
+- The Linux shutdown hold uses elapsed time even when animations are disabled.
+
 ## 0.2.0-beta.4
 
 - Added Landscape, Reverse landscape, Portrait, and Auto-rotate choices to Linux Settings. They use the existing persistent app-wide orientation setting.

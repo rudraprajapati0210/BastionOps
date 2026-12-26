@@ -18,6 +18,7 @@ enum class PaletteChoice { VERY_PERI, ULTRA_VIOLET, CLASSIC_BLUE, VIVA_MAGENTA, 
 enum class BackgroundChoice { OFF, STATIC, SUBTLE, FULL }
 enum class EffectsChoice { AUTO, FULL, REDUCED, MINIMAL }
 enum class AnimationChoice { FULL, REDUCED, OFF }
+enum class TileSize { SMALL, SQUARE, WIDE }
 
 data class AppSettings(
     val orientation: OrientationChoice = OrientationChoice.LANDSCAPE,
@@ -31,6 +32,8 @@ data class AppSettings(
     val effects: EffectsChoice = EffectsChoice.AUTO,
     val animations: AnimationChoice = AnimationChoice.FULL,
     val glassEnabled: Boolean = false,
+    val order: List<String> = emptyList(),
+    val tileSizes: Map<String, TileSize> = emptyMap(),
 )
 
 class SettingsRepository(context: Context) {
@@ -49,6 +52,8 @@ class SettingsRepository(context: Context) {
             effects = prefs.enumOrDefault(EFFECTS, EffectsChoice.AUTO),
             animations = prefs.enumOrDefault(ANIMATIONS, AnimationChoice.FULL),
             glassEnabled = prefs[GLASS_ENABLED] ?: false,
+            order = prefs[ORDER]?.split(",").orEmpty(),
+            tileSizes = decodeTileSizes(prefs[TILE_SIZES].orEmpty()),
         )
     }
 
@@ -63,6 +68,13 @@ class SettingsRepository(context: Context) {
     suspend fun setEffects(value: EffectsChoice) = store.edit { it[EFFECTS] = value.name }
     suspend fun setAnimations(value: AnimationChoice) = store.edit { it[ANIMATIONS] = value.name }
     suspend fun setGlassEnabled(value: Boolean) = store.edit { it[GLASS_ENABLED] = value }
+    suspend fun reorder(ids: List<String>) = store.edit { it[ORDER] = ids.distinct().joinToString(",") }
+    suspend fun setTileSize(id: String, size: TileSize) = store.edit { prefs ->
+        require(id.matches(Regex("[a-z_]{1,32}"))) { "Invalid tile id" }
+        val sizes = decodeTileSizes(prefs[TILE_SIZES].orEmpty()).toMutableMap()
+        sizes[id] = size
+        prefs[TILE_SIZES] = sizes.entries.joinToString(";") { "${it.key}=${it.value.name}" }
+    }
 
     private inline fun <reified T : Enum<T>> Preferences.enumOrDefault(key: Preferences.Key<String>, default: T): T =
         this[key]?.let { name -> enumValues<T>().firstOrNull { it.name == name } } ?: default
@@ -79,5 +91,14 @@ class SettingsRepository(context: Context) {
         val EFFECTS = stringPreferencesKey("effects")
         val ANIMATIONS = stringPreferencesKey("animations")
         val GLASS_ENABLED = booleanPreferencesKey("glass_enabled")
+        val ORDER = stringPreferencesKey("tile_order")
+        val TILE_SIZES = stringPreferencesKey("tile_sizes")
     }
 }
+
+internal fun decodeTileSizes(raw: String): Map<String, TileSize> = raw.split(';').mapNotNull { entry ->
+    val parts = entry.split('=', limit = 2)
+    val id = parts.getOrNull(0).orEmpty()
+    val size = parts.getOrNull(1)?.let { name -> TileSize.entries.firstOrNull { it.name == name } }
+    if (id.matches(Regex("[a-z_]{1,32}")) && size != null) id to size else null
+}.take(64).toMap()

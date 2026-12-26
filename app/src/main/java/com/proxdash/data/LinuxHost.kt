@@ -29,6 +29,8 @@ data class LinuxContainer(val id: String, val name: String, val image: String, v
     }
 }
 data class LinuxNetwork(val name: String, val received: Long, val sent: Long)
+data class LinuxCoreCounter(val name: String, val total: Long, val idle: Long)
+data class LinuxSensor(val name: String, val temperatureC: Double, val device: String? = null)
 fun needsDockerSudo(error: String?): Boolean = error?.contains("permission denied", ignoreCase = true) == true
 data class LinuxSample(val hostname: String, val kernel: String, val uptimeSeconds: Long,
     val cpuTotal: Long, val cpuIdle: Long, val memoryTotal: Long, val memoryAvailable: Long,
@@ -36,7 +38,9 @@ data class LinuxSample(val hostname: String, val kernel: String, val uptimeSecon
     val containers: List<LinuxContainer>, val dockerError: String? = null,
     val cpuModel: String? = null, val cpuCores: Int? = null, val load: String? = null,
     val swapTotal: Long = 0, val swapFree: Long = 0,
-    val network: List<LinuxNetwork> = emptyList(), val drives: List<LinuxDrive> = emptyList()) {
+    val network: List<LinuxNetwork> = emptyList(), val drives: List<LinuxDrive> = emptyList(),
+    val coreCounters: List<LinuxCoreCounter> = emptyList(),
+    val sensors: List<LinuxSensor> = emptyList(), val energyMicroJ: Long? = null) {
     fun cpuPercent(previous: LinuxSample?): Double? {
         if (previous == null) return null
         val total = cpuTotal - previous.cpuTotal
@@ -52,6 +56,18 @@ data class LinuxSample(val hostname: String, val kernel: String, val uptimeSecon
             val tx = now.sent - old.sent
             if (rx < 0 || tx < 0) null else now.name to (rx / seconds to tx / seconds)
         }
+    }
+    fun corePercents(previous: LinuxSample?): List<Pair<String, Double?>> = coreCounters.map { now ->
+        val before = previous?.coreCounters?.firstOrNull { it.name == now.name }
+        val total = if (before == null) 0L else now.total - before.total
+        val idle = if (before == null) 0L else now.idle - before.idle
+        now.name to if (total > 0 && idle in 0..total) 100.0 * (total - idle) / total else null
+    }
+    fun cpuPowerWatts(previous: LinuxSample?, seconds: Double): Double? {
+        val current = energyMicroJ ?: return null
+        val before = previous?.energyMicroJ ?: return null
+        val delta = current - before
+        return if (seconds > 0 && delta >= 0) delta / 1_000_000.0 / seconds else null
     }
 }
 
@@ -170,9 +186,17 @@ class LinuxSsh {
             "docker stats --no-stream --format \"{{json .}}\" 2>&1'"
         const val INVENTORY = "LC_ALL=C; printf '@@HOST\\n'; hostname; uname -r; cat /proc/uptime; " +
             "printf '@@CPU\\n'; head -n 1 /proc/stat; " +
+            "printf '@@CORES\\n'; grep '^cpu[0-9]' /proc/stat; " +
             "printf '@@MEM\\n'; grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo; " +
             "printf '@@EXTRA\\n'; grep -m1 '^model name' /proc/cpuinfo; getconf _NPROCESSORS_ONLN; cat /proc/loadavg; " +
             "printf '@@TEMP\\n'; for f in /sys/class/thermal/thermal_zone*/temp; do test -r \"\$f\" && cat \"\$f\"; done; " +
+            "printf '@@SENSORS\\n'; for d in /sys/class/thermal/thermal_zone*; do " +
+            "test -r \"\$d/temp\" && printf '%s\\t%s\\n' \"thermal:$(cat \"\$d/type\" 2>/dev/null)\" \"$(cat \"\$d/temp\")\"; done; " +
+            "for d in /sys/class/hwmon/hwmon*; do test -r \"\$d/name\" || continue; " +
+            "for f in \"\$d\"/temp*_input; do test -r \"\$f\" && " +
+            "printf '%s\\t%s\\t%s\\n' \"$(cat \"\$d/name\"):\$(basename \"\$d\"):\$(basename \"\$f\")\" \"$(cat \"\$f\")\" \"$(basename \"$(readlink -f \"\$d/device\")\")\"; done; done; " +
+            "printf '@@ENERGY\\n'; for f in /sys/class/powercap/intel-rapl:*/energy_uj; do " +
+            "case \"\$f\" in *:*:*) continue;; esac; test -r \"\$f\" && cat \"\$f\"; done; " +
             "printf '@@NET\\n'; cat /proc/net/dev; " +
             "printf '@@DISK\\n'; df -B1 --output=source,size,used,target -x tmpfs -x devtmpfs 2>/dev/null | tail -n +2; " +
             "printf '@@DRIVES\\n'; lsblk -J -b -o NAME,TYPE,SIZE,MODEL,ROTA,TRAN 2>/dev/null; " +
@@ -217,6 +241,22 @@ object LinuxParser {
         }
         val temps = lines("TEMP").mapNotNull { it.trim().toDoubleOrNull() }
             .map { if (it > 1000) it / 1000 else it }.filter { it in -20.0..130.0 }
+        val sensors = lines("SENSORS").mapNotNull { line ->
+            val parts = line.split('\t', limit = 3)
+            val raw = parts.getOrNull(1)?.toDoubleOrNull() ?: return@mapNotNull null
+            val temperature = raw / 1000.0
+            val label = if ('/' in parts[0]) parts[0].substringBefore(':') + ":" +
+                parts[0].substringAfterLast('/') else parts[0]
+            if (temperature !in -20.0..130.0) null else LinuxSensor(label, temperature, parts.getOrNull(2)?.takeIf { it.isNotBlank() })
+        }
+        val cores = lines("CORES").mapNotNull { line ->
+            val parts = line.trim().split(Regex("\\s+"))
+            val counters = parts.drop(1).take(8).mapNotNull { it.toLongOrNull() }
+            if (parts.size < 6 || counters.size < 5) null else
+                LinuxCoreCounter(parts[0], counters.sum(), counters[3] + counters[4])
+        }
+        val energy = lines("ENERGY").mapNotNull { it.trim().toLongOrNull() }
+            .takeIf { it.isNotEmpty() }?.sum()
         val extra = lines("EXTRA")
         val network = lines("NET").drop(2).mapNotNull { line ->
             val parts = line.trim().split(Regex("\\s+"))
@@ -236,11 +276,12 @@ object LinuxParser {
                 }
             }.orEmpty()
         return LinuxSample(host[0], host[1], host[2].substringBefore(' ').toDoubleOrNull()?.toLong() ?: 0,
-            cpu.take(8).sum(), cpu[3] + cpu[4], mem("MemTotal"), mem("MemAvailable"), temps.maxOrNull(),
+            cpu.take(8).sum(), cpu[3] + cpu[4], mem("MemTotal"), mem("MemAvailable"),
+            sensors.maxOfOrNull { it.temperatureC } ?: temps.maxOrNull(),
             disks, processes, containers,
             lines("DOCKER").firstOrNull { !it.startsWith('{') && it.isNotBlank() },
             extra.firstOrNull()?.substringAfter(':')?.trim(), extra.getOrNull(1)?.toIntOrNull(),
             extra.getOrNull(2)?.split(' ')?.take(3)?.joinToString(" "),
-            mem("SwapTotal"), mem("SwapFree"), network, drives)
+            mem("SwapTotal"), mem("SwapFree"), network, drives, cores, sensors, energy)
     }
 }

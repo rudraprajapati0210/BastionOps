@@ -14,6 +14,9 @@ labbox
 7200.01 0.00
 @@CPU
 cpu  100 0 50 800 50 0 0 0 0 0
+@@CORES
+cpu0 25 0 12 200 12 0 0 0 0 0
+cpu1 25 0 12 200 12 0 0 0 0 0
 @@MEM
 MemTotal:       16384 kB
 MemAvailable:    8192 kB
@@ -25,6 +28,11 @@ model name : Test CPU
 0.10 0.20 0.30 1/100 123
 @@TEMP
 42000
+@@SENSORS
+coretemp:Package id 0	42000
+nvme:temp1_input	38000
+@@ENERGY
+1000000
 @@NET
 Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes packets errs drop fifo colls carrier compressed
@@ -56,6 +64,8 @@ Inter-|   Receive                                                |  Transmit
         assertEquals(null, sample.containers.single().copy(
             ports = "0.0.0.0:5432->5432/tcp").webUrl("labbox:22"))
         assertEquals(4, sample.cpuCores)
+        assertEquals(2, sample.coreCounters.size)
+        assertEquals(2, sample.sensors.size)
         assertEquals(1, sample.network.size)
         assertNull(sample.cpuPercent(null))
     }
@@ -73,6 +83,16 @@ Inter-|   Receive                                                |  Transmit
         val b = a.copy(cpuTotal = a.cpuTotal + 100, cpuIdle = a.cpuIdle + 80)
         assertEquals(20.0, b.cpuPercent(a)!!, 0.001)
         assertNull(a.cpuPercent(b))
+    }
+
+    @Test fun perCoreAndPowerRatesUseRealDeltasAndDropResets() {
+        val a = LinuxParser.parse(first)
+        val b = a.copy(coreCounters = a.coreCounters.map { it.copy(total = it.total + 100, idle = it.idle + 40) },
+            energyMicroJ = 5_000_000)
+        assertEquals(60.0, b.corePercents(a).first().second!!, 0.001)
+        assertEquals(2.0, b.cpuPowerWatts(a, 2.0)!!, 0.001)
+        assertNull(a.cpuPowerWatts(b, 2.0))
+        assertNull(a.corePercents(b).first().second)
     }
 
     @Test fun sshAddressRejectsUrlPathsAndAccounts() {
