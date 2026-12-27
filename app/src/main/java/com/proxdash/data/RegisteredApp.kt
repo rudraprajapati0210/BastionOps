@@ -37,8 +37,10 @@ data class RegisteredApp(
     }.filter { it.isNotBlank() }.distinct()
 }
 
-class AppRegistry(context: Context) {
-    private val prefs = context.applicationContext.getSharedPreferences("registered_apps", Context.MODE_PRIVATE)
+internal fun registryName(profile: String) = if (profile == "default") "registered_apps" else "registered_apps.$profile"
+
+class AppRegistry(context: Context, profile: String) {
+    private val prefs = context.applicationContext.getSharedPreferences(registryName(profile), Context.MODE_PRIVATE)
 
     fun all(): List<RegisteredApp> = prefs.all.mapNotNull { (id, raw) ->
         if (raw !is String) return@mapNotNull null

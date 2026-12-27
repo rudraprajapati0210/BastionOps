@@ -34,14 +34,9 @@ internal fun Modifier.wipe(page: Any, center: Offset = Offset.Unspecified): Modi
     val duration = LocalMotionPolicy.current.durationMs
     if (duration == 0) return this
     val progress = remember(page) { Animatable(0f) }
-    LaunchedEffect(page) { progress.animateTo(1f, tween(duration, easing = FastOutSlowInEasing)) }
-    return drawWithContent {
-        if (progress.value >= 1f) drawContent() else {
-            val point = if (center.isSpecified) center else Offset(size.width, 0f)
-            val radius = hypot(maxOf(point.x, size.width - point.x), maxOf(point.y, size.height - point.y))
-            clipPath(Path().apply { addOval(Rect(point, radius * progress.value)) }) {
-                this@drawWithContent.drawContent()
-            }
-        }
+    LaunchedEffect(page, duration) { progress.animateTo(1f, tween(duration, easing = FastOutSlowInEasing)) }
+    return graphicsLayer {
+        alpha = .78f + .22f * progress.value
+        translationY = 4.dp.toPx() * (1f - progress.value)
     }
 }

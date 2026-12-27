@@ -107,7 +107,8 @@ fun SetupWizard(
     var preview by remember { mutableStateOf<Pair<EndpointKind, String>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val linuxSsh = remember { LinuxSsh() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val linuxSsh = remember { LinuxSsh(context) }
 
     fun update(value: ServerConfig) {
         draft = value
@@ -135,7 +136,7 @@ fun SetupWizard(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     item {
-                        Text("ProxDash", style = MaterialTheme.typography.headlineLarge,
+                        Text("BastionOps", style = MaterialTheme.typography.headlineLarge,
                             color = MaterialTheme.colorScheme.primary)
                         Text(listOf("Welcome", "Connection", "Preferences", "Finish")[step],
                             style = MaterialTheme.typography.headlineMedium)
@@ -144,13 +145,13 @@ fun SetupWizard(
                         item {
                             WizardCard {
                                 Text("Your homelab, at a glance", style = MaterialTheme.typography.headlineSmall)
-                                Text("Connect a Proxmox server or a Linux computer for live monitoring.",
+                                Text("Monitor Proxmox, Linux and Windows gaming PCs together.",
                                     style = MaterialTheme.typography.bodyLarge)
                                 Text("Your server details stay on this device. You choose how its certificate is trusted.",
                                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 WizardChoices("Computer type", ServerKind.entries, draft.kind,
-                                    { if (it == ServerKind.PROXMOX) "Proxmox VE" else "Ubuntu / Linux (SSH)" }) {
-                                    update(draft.copy(kind = it, displayName = if (it == ServerKind.LINUX) "Linux" else "Proxmox"))
+                                    { it.label }) {
+                                    update(draft.copy(kind = it, displayName = it.label))
                                     secret = ""
                                 }
                             }
@@ -161,10 +162,10 @@ fun SetupWizard(
                             WizardCard {
                                 Text("Connect to", style = MaterialTheme.typography.titleLarge)
                                 WizardChoices("System", ServerKind.entries, draft.kind,
-                                    { if (it == ServerKind.PROXMOX) "Proxmox VE" else "Ubuntu / Linux" }) { kind ->
+                                    { it.label }) { kind ->
                                     if (kind != draft.kind) {
                                         update(draft.copy(kind = kind,
-                                            displayName = if (kind == ServerKind.LINUX) "Linux" else "Proxmox",
+                                            displayName = kind.label,
                                             localAddress = "", remoteAddress = "", nodeName = "",
                                             tokenId = "", username = "", localFingerprint = "",
                                             remoteFingerprint = "", sshFingerprint = "", lastActive = null))
@@ -173,22 +174,23 @@ fun SetupWizard(
                                 }
                             }
                         }
-                        if (draft.kind == ServerKind.LINUX) {
+                        if (draft.kind != ServerKind.PROXMOX) {
                             item {
                                 WizardCard {
-                                    Text("Linux over SSH", style = MaterialTheme.typography.titleLarge)
+                                    Text("${draft.kind.label} over SSH", style = MaterialTheme.typography.titleLarge)
                                     WizardField("Display name", draft.displayName) { update(draft.copy(displayName = it)) }
                                     WizardField("SSH host and port", draft.localAddress, "192.0.2.10:22") {
                                         update(draft.copy(localAddress = it, sshFingerprint = ""))
                                     }
-                                    WizardField("Linux username", draft.username, "ubuntu") {
+                                    WizardField("SSH username", draft.username, "username") {
                                         update(draft.copy(username = it))
                                     }
                                     WizardSecretField("SSH password", secret) {
                                         secret = it; tested = false
                                     }
-                                    if (editing) Text("Leave the password blank to reuse the saved credential.")
-                                    Text("SSH must be enabled on the computer. The account needs read access to system metrics and Docker access to list containers.")
+                                    if (initial.completed) Text("Leave the password blank to reuse the saved credential.")
+                                    if (draft.kind == ServerKind.WINDOWS) Text("Enable Windows OpenSSH Server. For gaming sensors run MSI Afterburner and RTSS with frame monitoring enabled.")
+                                    else Text("SSH must be enabled on the computer. The account needs read access to system metrics and Docker access to list containers.")
                                 }
                             }
                             item {
@@ -198,8 +200,9 @@ fun SetupWizard(
                                     OutlinedButton(onClick = {
                                         scope.launch {
                                             busy = true; message = null
-                                            runCatching { linuxSsh.inspect(draft.localAddress) }
-                                                .onSuccess { preview = EndpointKind.LOCAL to it }
+                                            val target = draft
+                                            runCatching { linuxSsh.inspect(target.localAddress) }
+                                                .onSuccess { if (draft == target) preview = EndpointKind.LOCAL to it }
                                                 .onFailure { message = it.message }
                                             busy = false
                                         }
@@ -215,8 +218,12 @@ fun SetupWizard(
                                         scope.launch {
                                             busy = true; message = null
                                             try {
-                                                val password = secret.ifBlank { connectionStore.secretFor(draft).orEmpty() }
-                                                val sample = linuxSsh.sample(draft.localAddress, draft.username, password, draft.sshFingerprint)
+                                                val target = draft
+                                                val entered = secret
+                                                val password = entered.ifBlank { connectionStore.secretFor(target).orEmpty() }
+                                                require(password.isNotBlank()) { "Enter the SSH password." }
+                                                val sample = linuxSsh.sample(target, password)
+                                                if (target != draft || entered != secret) return@launch
                                                 draft = draft.copy(nodeName = sample.hostname, lastActive = EndpointKind.LOCAL)
                                                 tested = true
                                                 message = "Connected to ${sample.hostname}."
@@ -296,8 +303,9 @@ fun SetupWizard(
                                             preview, busy, onInspect = { address, kind ->
                                                 scope.launch {
                                                     busy = true; message = null
+                                                    val target = draft
                                                     tester.inspect(address).fold(
-                                                        onSuccess = { preview = kind to it },
+                                                        onSuccess = { if (draft == target) preview = kind to it },
                                                         onFailure = { message = ConnectionTester.mapFailure(it).message },
                                                     )
                                                     busy = false
@@ -310,8 +318,9 @@ fun SetupWizard(
                                                 preview, busy, onInspect = { address, kind ->
                                                     scope.launch {
                                                         busy = true; message = null
+                                                        val target = draft
                                                         tester.inspect(address).fold(
-                                                            onSuccess = { preview = kind to it },
+                                                            onSuccess = { if (draft == target) preview = kind to it },
                                                             onFailure = { message = ConnectionTester.mapFailure(it).message },
                                                         )
                                                         busy = false
@@ -331,12 +340,19 @@ fun SetupWizard(
                         item {
                             WizardCard {
                                 WizardField("Node name (detected by Test connection)", draft.nodeName) {
-                                    draft = draft.copy(nodeName = it)
+                                    update(draft.copy(nodeName = it))
                                 }
                                 GlassButton(onClick = {
                                     scope.launch {
                                         busy = true; message = null
-                                        result = tester.test(draft, secret)
+                                        val target = draft
+                                        val entered = secret
+                                        val response = tester.test(target, entered)
+                                        if (target != draft || entered != secret) {
+                                            busy = false
+                                            return@launch
+                                        }
+                                        result = response
                                         val success = result as? ConnectionTestResult.Success
                                         tested = success != null
                                         if (success != null) {
@@ -392,7 +408,7 @@ fun SetupWizard(
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (editing && step == 1) OutlinedButton(onClick = onCancel) { Text("Cancel") }
-                            if (step > 0) OutlinedButton(onClick = { step-- }) { Text("Back") }
+                            if (step > (if (editing) 1 else 0)) OutlinedButton(onClick = { step-- }) { Text("Back") }
                             Spacer(Modifier.weight(1f))
                             when (step) {
                                 0 -> GlassButton(onClick = { step = 1 }) { Text("Get started") }

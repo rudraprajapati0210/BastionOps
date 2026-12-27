@@ -9,8 +9,8 @@ data class MotionPolicy(val durationMs: Int)
 fun motionPolicy(choice: AnimationChoice, tier: EffectsTier, systemEnabled: Boolean): MotionPolicy =
     MotionPolicy(when {
         !systemEnabled || choice == AnimationChoice.OFF || tier == EffectsTier.MINIMAL -> 0
-        choice == AnimationChoice.REDUCED || tier == EffectsTier.REDUCED -> 180
-        else -> 480
+        choice == AnimationChoice.REDUCED || tier == EffectsTier.REDUCED -> 120
+        else -> 210
     })
 
 val LocalMotionPolicy = staticCompositionLocalOf { MotionPolicy(0) }

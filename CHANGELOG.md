@@ -1,4 +1,10 @@
 # Changelog
+## 0.3.0-beta.1 — BastionOps
+
+- Added saved machine switching, a simultaneous overview and Windows gaming telemetry over pinned SSH.
+- Added a Windows 11 taskbar launcher using the optional desktop helper.
+- Enlarged the clock and date, softened transitions and animated the live background.
+- Kept the existing Android package and legacy connection keys for upgrades.
 
 ## 0.2.0-beta.5
 

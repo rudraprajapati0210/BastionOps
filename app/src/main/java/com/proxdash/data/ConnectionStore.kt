@@ -11,6 +11,8 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -23,7 +25,11 @@ enum class AuthMode { TOKEN, PASSWORD }
 enum class AddressMode { AUTOMATIC, LOCAL, REMOTE }
 enum class EndpointKind { LOCAL, REMOTE }
 enum class TlsMode { SYSTEM, PINNED, INSECURE }
-enum class ServerKind { PROXMOX, LINUX }
+enum class ServerKind(val label: String) { PROXMOX("Proxmox"), LINUX("Linux"), WINDOWS("Windows") }
+
+data class Directory(val ids: List<String>, val active: String)
+private val machines = stringSetPreferencesKey("machines")
+private val activeMachine = stringPreferencesKey("active_machine")
 
 data class ServerConfig(
     val completed: Boolean = false,
@@ -44,11 +50,24 @@ data class ServerConfig(
     val sshFingerprint: String = "",
 )
 
-class ConnectionStore(context: Context) {
+class ConnectionStore(context: Context, val id: String = "default") {
+    private val prefix = if (id == "default") "" else "$id."
+    private val ciphertext = stringPreferencesKey(prefix + "ciphertext")
     private val store = context.applicationContext.connectionStore
     private val vault = CredentialVault(context.applicationContext)
 
-    val config: Flow<ServerConfig> = store.data.map { prefs ->
+    val directory = store.data.map {
+        val ids = it[machines].orEmpty().plus("default").sorted()
+        Directory(ids, it[activeMachine]?.takeIf { key -> key in ids || key == "all" } ?: "default")
+    }.distinctUntilChanged()
+
+    suspend fun select(key: String) {
+        store.edit { it[activeMachine] = key }
+    }
+
+    val config: Flow<ServerConfig> = store.data.map { decode(it) }.distinctUntilChanged()
+
+    private fun decode(prefs: androidx.datastore.preferences.core.Preferences) =
         ServerConfig(
             completed = prefs[COMPLETED] ?: false,
             displayName = prefs[DISPLAY_NAME] ?: "Proxmox",
@@ -67,7 +86,6 @@ class ConnectionStore(context: Context) {
             kind = enumValue(prefs[SERVER_KIND], ServerKind.PROXMOX),
             sshFingerprint = prefs[SSH_FINGERPRINT] ?: "",
         )
-    }
 
     /** SavedState receives ciphertext only; AndroidKeyStore retains the local decryption key. */
     fun sealDraftSecret(value: String): String = if (value.isBlank()) "" else vault.seal(value)
@@ -75,19 +93,22 @@ class ConnectionStore(context: Context) {
     fun openDraftSecret(value: String): String = if (value.isBlank()) "" else vault.unseal(value)
 
     suspend fun secretFor(draft: ServerConfig): String? {
-        val saved = config.first()
-        if (!sameCredentialScope(saved, draft)) return null
-        return vault.read()
+        val snapshot = store.data.first()
+        if (!sameCredentialScope(decode(snapshot), draft)) return null
+        return snapshot[ciphertext]?.let(vault::unseal)
+            ?: if (id == "default") vault.read() else null
     }
 
     suspend fun save(draft: ServerConfig, newSecret: String?) {
-        val saved = config.first()
         val replacement = newSecret?.takeIf { it.isNotBlank() }
-        if (replacement == null && !sameCredentialScope(saved, draft)) {
-            throw IllegalArgumentException("Enter the credential again when changing the server or account.")
-        }
-        if (replacement != null) vault.write(replacement)
+        val sealed = replacement?.let(vault::seal)
         store.edit { prefs ->
+            require(sealed != null || sameCredentialScope(decode(prefs), draft)) {
+                "Enter the credential again when changing the server or account."
+            }
+            if (sealed != null) prefs[ciphertext] = sealed
+            prefs[machines] = prefs[machines].orEmpty() + id
+            prefs[activeMachine] = id
             prefs[COMPLETED] = true
             prefs[DISPLAY_NAME] = draft.displayName.trim()
             prefs[LOCAL_ADDRESS] = draft.localAddress.trim()
@@ -116,7 +137,7 @@ class ConnectionStore(context: Context) {
     }
 
     private fun sameCredentialScope(a: ServerConfig, b: ServerConfig): Boolean =
-        a.completed && a.kind == b.kind && a.localAddress.trim() == b.localAddress.trim() &&
+        a.completed && (a.kind == ServerKind.PROXMOX || a.sshFingerprint == b.sshFingerprint) && a.kind == b.kind && a.localAddress.trim() == b.localAddress.trim() &&
             a.remoteAddress.trim() == b.remoteAddress.trim() && a.authMode == b.authMode &&
             a.tokenId.trim() == b.tokenId.trim() && a.username.trim() == b.username.trim() &&
             a.realm.trim() == b.realm.trim()
@@ -127,36 +148,29 @@ class ConnectionStore(context: Context) {
     private inline fun <reified T : Enum<T>> enumValueOrNull(raw: String): T? =
         enumValues<T>().firstOrNull { it.name == raw }
 
-    private companion object {
-        val COMPLETED = booleanPreferencesKey("completed")
-        val DISPLAY_NAME = stringPreferencesKey("display_name")
-        val LOCAL_ADDRESS = stringPreferencesKey("local_address")
-        val REMOTE_ADDRESS = stringPreferencesKey("remote_address")
-        val ADDRESS_MODE = stringPreferencesKey("address_mode")
-        val AUTH_MODE = stringPreferencesKey("auth_mode")
-        val TOKEN_ID = stringPreferencesKey("token_id")
-        val USERNAME = stringPreferencesKey("username")
-        val REALM = stringPreferencesKey("realm")
-        val NODE_NAME = stringPreferencesKey("node_name")
-        val TLS_MODE = stringPreferencesKey("tls_mode")
-        val LOCAL_FINGERPRINT = stringPreferencesKey("local_fingerprint")
-        val REMOTE_FINGERPRINT = stringPreferencesKey("remote_fingerprint")
-        val LAST_ACTIVE = stringPreferencesKey("last_active")
-        val SERVER_KIND = stringPreferencesKey("server_kind")
-        val SSH_FINGERPRINT = stringPreferencesKey("ssh_fingerprint")
-    }
+
+    private val COMPLETED = booleanPreferencesKey(prefix + "completed")
+    private val DISPLAY_NAME = stringPreferencesKey(prefix + "display_name")
+    private val LOCAL_ADDRESS = stringPreferencesKey(prefix + "local_address")
+    private val REMOTE_ADDRESS = stringPreferencesKey(prefix + "remote_address")
+    private val ADDRESS_MODE = stringPreferencesKey(prefix + "address_mode")
+    private val AUTH_MODE = stringPreferencesKey(prefix + "auth_mode")
+    private val TOKEN_ID = stringPreferencesKey(prefix + "token_id")
+    private val USERNAME = stringPreferencesKey(prefix + "username")
+    private val REALM = stringPreferencesKey(prefix + "realm")
+    private val NODE_NAME = stringPreferencesKey(prefix + "node_name")
+    private val TLS_MODE = stringPreferencesKey(prefix + "tls_mode")
+    private val LOCAL_FINGERPRINT = stringPreferencesKey(prefix + "local_fingerprint")
+    private val REMOTE_FINGERPRINT = stringPreferencesKey(prefix + "remote_fingerprint")
+    private val LAST_ACTIVE = stringPreferencesKey(prefix + "last_active")
+    private val SERVER_KIND = stringPreferencesKey(prefix + "server_kind")
+    private val SSH_FINGERPRINT = stringPreferencesKey(prefix + "ssh_fingerprint")
 }
 
 /** Only ciphertext and its random IV leave AndroidKeyStore. */
 private class CredentialVault(context: Context) {
     private val prefs = context.getSharedPreferences("vault", Context.MODE_PRIVATE)
     private val alias = "proxdash.credentials.v1"
-
-    fun write(value: String) {
-        check(prefs.edit().putString("secret", seal(value)).commit()) {
-            "Could not save the encrypted credential."
-        }
-    }
 
     fun read(): String? {
         val stored = prefs.getString("secret", null) ?: return null

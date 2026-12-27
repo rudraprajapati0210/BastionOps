@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "ProxDash"
+rootProject.name = "BastionOps"
 include(":app")

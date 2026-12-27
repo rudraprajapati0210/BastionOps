@@ -26,10 +26,10 @@ import kotlinx.coroutines.launch
 internal fun SharedSettings(settings: AppSettings, repository: SettingsRepository, effectsTier: EffectsTier) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        ChoiceCard("Orientation", "Choose how ProxDash sits on your screen.",
+        ChoiceCard("Orientation", "Choose how BastionOps sits on your screen.",
             OrientationChoice.entries.map { it to it.displayName() }, settings.orientation,
             onChoose = { scope.launch { repository.setOrientation(it) } })
-        ToggleCard("Keep screen on", "Prevent the display from timing out while ProxDash is open.",
+        ToggleCard("Keep screen on", "Prevent the display from timing out while BastionOps is open.",
             settings.keepScreenOn) { scope.launch { repository.setKeepScreenOn(it) } }
         ChoiceCard("Dim after inactivity", "Lower brightness after no touch activity; the screen stays on.",
             listOf(0 to "Off", 1 to "1 min", 5 to "5 min", 10 to "10 min", 30 to "30 min"),

@@ -23,7 +23,7 @@ internal fun AppsPage(config: ServerConfig, connectionStore: ConnectionStore, li
                       openRequestedId: String?, onOpenConsumed: () -> Unit,
                       onPanelVisibility: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val registry = remember(context) { AppRegistry(context) }
+    val registry = remember(context, connectionStore.id) { AppRegistry(context, connectionStore.id) }
     val providers = remember(context) { ServiceProviders({ app ->
         app.encryptedSecret.takeIf { it.isNotBlank() }?.let(connectionStore::openDraftSecret)
     }) }
@@ -56,7 +56,7 @@ internal fun AppsPage(config: ServerConfig, connectionStore: ConnectionStore, li
     }
     if (remove != null) {
         AlertDialog(onDismissRequest = { remove = null }, title = { Text("Remove ${remove!!.name}?") },
-            text = { Text("This removes the saved app and its credential from ProxDash.") },
+            text = { Text("This removes the saved app and its credential from BastionOps.") },
             confirmButton = { TextButton(onClick = {
                 registry.remove(remove!!.id); apps = registry.all(); remove = null
             }) { Text("Remove") } },
@@ -165,9 +165,9 @@ internal fun AppsPage(config: ServerConfig, connectionStore: ConnectionStore, li
 }
 
 @Composable
-internal fun FavoriteApps(onOpen: (String) -> Unit) {
+internal fun FavoriteApps(connectionStore: ConnectionStore, onOpen: (String) -> Unit) {
     val context = LocalContext.current
-    val registry = remember(context) { AppRegistry(context) }
+    val registry = remember(context, connectionStore.id) { AppRegistry(context, connectionStore.id) }
     val favorites = remember(registry) { registry.all().filter { it.favorite } }
     if (favorites.isEmpty()) return
     Card(Modifier.fillMaxWidth()) {

@@ -40,8 +40,10 @@ data class LinuxSample(val hostname: String, val kernel: String, val uptimeSecon
     val swapTotal: Long = 0, val swapFree: Long = 0,
     val network: List<LinuxNetwork> = emptyList(), val drives: List<LinuxDrive> = emptyList(),
     val coreCounters: List<LinuxCoreCounter> = emptyList(),
-    val sensors: List<LinuxSensor> = emptyList(), val energyMicroJ: Long? = null) {
+    val sensors: List<LinuxSensor> = emptyList(), val energyMicroJ: Long? = null,
+    val gaming: Gaming? = null) {
     fun cpuPercent(previous: LinuxSample?): Double? {
+        if (gaming != null) return gaming.find("CPU usage")?.value ?: gaming.cpu
         if (previous == null) return null
         val total = cpuTotal - previous.cpuTotal
         val idle = cpuIdle - previous.cpuIdle
@@ -85,7 +87,7 @@ data class SshTarget(val host: String, val port: Int) {
 }
 
 /** Fixed inventory and explicitly confirmed power commands use a pinned SSH host key. */
-class LinuxSsh {
+class LinuxSsh(private val context: android.content.Context) {
     suspend fun inspect(address: String): String = withContext(Dispatchers.IO) {
         val target = SshTarget.parse(address)
         val pin = FingerprintRepository(null)
@@ -96,8 +98,20 @@ class LinuxSsh {
         pin.seen ?: throw IllegalStateException("Could not read the SSH host key.")
     }
 
-    suspend fun sample(address: String, username: String, password: String, fingerprint: String): LinuxSample =
+    suspend fun sample(config: ServerConfig, password: String): LinuxSample =
+        requireNotNull(execute(config, password, null))
+
+    suspend fun openApp(config: ServerConfig, password: String, id: String) {
+        require(config.kind == ServerKind.WINDOWS && id.matches(Regex("[0-9a-f]{32}")))
+        execute(config, password, id)
+    }
+
+    private suspend fun execute(config: ServerConfig, password: String, appId: String?): LinuxSample? =
         withContext(Dispatchers.IO) {
+            val address = config.localAddress
+            val username = config.username
+            val fingerprint = config.sshFingerprint
+            val windows = config.kind == ServerKind.WINDOWS
             require(fingerprint.isNotBlank()) { "Inspect and confirm the SSH host key first." }
             val target = SshTarget.parse(address)
             val pin = FingerprintRepository(fingerprint)
@@ -109,11 +123,25 @@ class LinuxSsh {
             try {
                 session.connect(7000)
                 val channel = session.openChannel("exec") as ChannelExec
-                channel.setCommand(INVENTORY)
+                if (windows) {
+                    // Only the bundled query travels over stdin, never profile fields.
+                    val bootstrap = "\$id=[Console]::In.ReadLine(); & ([scriptblock]::Create([Console]::In.ReadToEnd())) -OpenId \$id"
+                    val encoded = Base64.encodeToString(bootstrap.toByteArray(Charsets.UTF_16LE), Base64.NO_WRAP)
+                    channel.setCommand("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand $encoded")
+                } else channel.setCommand(INVENTORY)
                 channel.inputStream.use { input ->
                     channel.connect(7000)
+                    if (windows) channel.outputStream.use { sink ->
+                        sink.write(windowsRequestHeader(appId))
+                        context.assets.open("WindowsMetrics.ps1").use { it.copyTo(sink) }
+                    }
                     val output = input.bufferedReader().readText()
                     channel.disconnect()
+                    if (appId != null) {
+                        check(output.trim() == "OK") { "No acknowledgement. Check the desktop helper and taskbar." }
+                        return@withContext null
+                    }
+                    if (windows) return@withContext WindowsHost.parse(output)
                     val first = LinuxParser.parse(output)
                     if (!needsDockerSudo(first.dockerError)) first
                     else {
@@ -175,7 +203,7 @@ class LinuxSsh {
         override fun add(hostkey: HostKey?, ui: com.jcraft.jsch.UserInfo?) = Unit
         override fun remove(host: String?, type: String?) = Unit
         override fun remove(host: String?, type: String?, key: ByteArray?) = Unit
-        override fun getKnownHostsRepositoryID(): String = "ProxDash pinned host key"
+        override fun getKnownHostsRepositoryID(): String = "BastionOps pinned host key"
         override fun getHostKey(): Array<HostKey> = emptyArray()
         override fun getHostKey(host: String?, type: String?): Array<HostKey> = emptyArray()
     }

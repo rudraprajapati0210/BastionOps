@@ -154,7 +154,7 @@ fun ProxDashApp(repository: SettingsRepository, connectionStore: ConnectionStore
             onDone = { editingConnection = false }, onCancel = { editingConnection = false })
         return
     }
-    if (savedConfig.kind == ServerKind.LINUX) {
+    if (savedConfig.kind != ServerKind.PROXMOX) {
         ProxDashTheme(settings.theme, settings.palette, settings.glassEnabled) {
             CompositionLocalProvider(LocalMotionPolicy provides motion) {
                 LinuxHome(savedConfig, connectionStore, settings, effectsRuntime.visible,
@@ -324,7 +324,11 @@ private fun Page(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.padding(end = 106.dp)) { DashboardClock(settings.palette) }
+                Row(Modifier.fillMaxWidth().padding(end = 124.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { DashboardClock(settings.palette) }
+                    if (LocalConfiguration.current.screenWidthDp >= 570) MachineMenu()
+                }
+                if (LocalConfiguration.current.screenWidthDp < 570) MachineMenu()
                 if (section == Section.OVERVIEW) OverviewHero(config, live)
                 else Text(section.title, modifier = Modifier.padding(end = 72.dp),
                     style = MaterialTheme.typography.headlineLarge.copy(
@@ -354,7 +358,7 @@ private fun Page(
                     item { OverviewMetrics(live, settings, repository, editingTiles,
                         onResize = { id, size -> scope.launch { repository.setTileSize(id, size) } }) }
                 }
-                item { FavoriteApps(onOpenApp) }
+                item { FavoriteApps(connectionStore, onOpenApp) }
                 item {
                     ChoiceCard("Address mode", "Choose local, remote, or automatic switching.",
                         AddressMode.entries.map { it to it.name.lowercase() }, config.addressMode,

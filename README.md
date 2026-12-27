@@ -1,10 +1,37 @@
-# ProxDash
+# BastionOps
 
-A native Android dashboard for a Proxmox VE server or a Linux computer, its resources, and the service apps you choose to add.
+An always-on Android dashboard for Proxmox VE, Linux and Windows gaming PCs. Watch several machines together or switch to one for detailed readings and controls.
 
-[![Android CI](https://github.com/rudraprajapati0210/ProxDash/actions/workflows/android.yml/badge.svg)](https://github.com/rudraprajapati0210/ProxDash/actions/workflows/android.yml) ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF) [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+[![Android CI](https://github.com/rudraprajapati0210/BastionOps/actions/workflows/android.yml/badge.svg)](https://github.com/rudraprajapati0210/BastionOps/actions/workflows/android.yml) ![Android 7.0+](https://img.shields.io/badge/Android-7.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF) [![MIT](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
+
+## Your machines
+
+Tap the system name beside the clock and choose **Add machine**. Pick Proxmox, Linux or Windows, verify the host identity and test the connection. Choose **All machines** for simultaneous CPU, RAM and available gaming readings. Tap a card to return to the detailed dashboard. Each profile keeps its own connection and encrypted credential. The last selected view survives a restart.
+
+## Windows gaming dashboard
+
+1. On Android 17 or later, allow local network access for LAN connections. Enable Windows OpenSSH Server on a trusted network. Sign in with the Windows account name and password, not a Windows Hello PIN. Compare the SSH fingerprint in setup with the server's public host key before confirming.
+2. Choose **Windows** and test the connection. Windows PowerShell and CIM provide CPU, used RAM, disks and processes. Network data depends on adapter access.
+3. For gaming readings, run MSI Afterburner with the desired hardware monitoring sources enabled. Enable framerate and frametime monitoring with RivaTuner Statistics Server (RTSS) while playing. The Afterburner tile lists the available shared-memory readings, including supported clocks, VRAM, fans, temperature and power. FPS is sampled at dashboard refresh intervals. Missing readings show a dash or an unavailable state.
+4. For **Apps** and desktop-only sensors, save [WindowsMetrics.ps1](app/src/main/assets/WindowsMetrics.ps1) and run the following from its folder in the signed-in Windows 11 desktop, under the same account as SSH. Keep it running while using Apps.
+
+```powershell
+.\WindowsMetrics.ps1 -Publish
+```
+
+Tap **Apps → Open on PC** to ask Windows to open that taskbar app. Windows may focus an existing instance or start another one. The helper resolves supported taskbar buttons through the Windows Apps folder. Special buttons, unresolved shortcuts and individual windows in grouped apps are excluded. The helper accepts only current taskbar IDs, opens no network listener and ignores expired requests. Stop it with Ctrl+C. The SSH account still has its normal shell permissions.
 
 ## Screenshots
+
+Android 17 emulator captures with test readings. The offline Proxmox card shows how one unreachable host appears alongside two responding machines.
+
+![Linux, Proxmox and Windows together](docs/screenshots/fleet.png)
+
+| Windows gaming dashboard | Windows taskbar launch |
+| --- | --- |
+| ![Gaming metrics](docs/screenshots/gaming.png) | ![Taskbar launch acknowledgement](docs/screenshots/launched.png) |
+
+### Previous release
 
 | Portrait | Landscape |
 | --- | --- |
@@ -21,13 +48,13 @@ Tap a metric outside edit mode to open its detail page. Linux readings depend on
 
 ## Features
 
-- **Linux (beta):** choose Ubuntu / Linux during setup, connect over SSH with a password and a confirmed SHA-256 host-key fingerprint. The four-icon dock opens Overview (CPU, RAM, temperature graph, network), Storage, Processes (with Docker and diagnostic console selectors), and Apps. Docker permission errors trigger a sudo retry using the saved SSH password; a different sudo password is not yet supported. Running containers appear automatically in Apps, with open links when Docker publishes a web port. Linux Settings includes orientation and appearance choices. The top-right power control requires a continuous three-second hold before sending a sudo shutdown command. Linux SSH has parser tests and a successful Android build, but has not been exercised against a real Linux host yet. SSH key login and arbitrary terminal commands are not implemented.
+- **Linux (beta):** choose Linux during setup, connect over SSH with a password and a confirmed SHA-256 host-key fingerprint. The four-icon dock opens Overview (CPU, RAM, temperature graph, network), Storage, Processes (with Docker and diagnostic console selectors), and Apps. Docker permission errors trigger a sudo retry using the saved SSH password; a different sudo password is not yet supported. Running containers appear automatically in Apps, with open links when Docker publishes a web port. Linux Settings includes orientation and appearance choices. The top-right power control requires a continuous three-second hold before sending a sudo shutdown command. Linux SSH has parser tests and a successful Android build, but has not been exercised against a real Linux host yet. SSH key login and arbitrary terminal commands are not implemented.
 - **Overview:** server and active local/remote address status, real CPU/RAM/root-storage gauges, uptime, guest counts, a live CPU trend and favorite service links.
 - **Proxmox:** node version, kernel, CPU, load, memory and swap, storage, network and disk rates, cluster/disk health when available, recent tasks and task logs.
 - **VMs and containers:** QEMU and LXC tiles with observed CPU, memory, disk and network usage; detail charts, configuration, snapshots, guest tasks and optional QEMU guest-agent data. Start, Shutdown, Reboot, Stop and Reset require confirmation and show task progress.
 - **Host power:** Shutdown and Reboot use deliberate confirmation with the node name. Power on is a disabled **Coming soon** control; Wake-on-LAN is not implemented.
 - **Statistics:** Host, Per VM, Storage and Network views with live samples, Proxmox RRD history, time ranges and top consumers. Counter-derived rates use actual elapsed time; resets and missing data remain gaps.
-- **Apps:** an initially empty library. Add Crafty Controller, Jellyfin, Immich, Navidrome or a custom web link; associate a guest or keep it standalone; test an address, view supported API status/actions, and open an in-app WebView panel. Apps are never pre-added.
+- **Proxmox Apps:** an initially empty library. Add Crafty Controller, Jellyfin, Immich, Navidrome or a custom web link; associate a guest or keep it standalone; test an address, view supported API status/actions, and open an in-app WebView panel. Apps are never pre-added.
 - **Connection and display:** first-run wizard, API-token or username/password ticket login, ticket renewal, automatic/local/remote address selection, system TLS trust or per-address certificate fingerprint pinning; landscape default with portrait option, keep-screen-on and idle dimming.
 - **Appearance and performance:** Light, Dark, AMOLED and System themes; five Pantone-inspired palettes plus Material You on Android 12+; translucent panels and navigation; Off/Static/Subtle/Full live background; adaptive Full/Reduced/Minimal effects and animation controls.
 - **Local security:** credentials are encrypted with Android Keystore before storage; Android backup is disabled. Power actions always ask for confirmation.
@@ -37,10 +64,10 @@ Tap a metric outside edit mode to open its detail page. Linux readings depend on
 ## Requirements and installation
 
 - Android 7.0 (API 24) or newer.
-- A reachable Proxmox VE HTTPS endpoint, usually port 8006, or a Linux computer with SSH enabled. The Linux account needs permission to read system metrics and access Docker to list containers.
+- A reachable Proxmox VE HTTPS endpoint, usually port 8006, or a Linux or Windows computer with SSH enabled. The Linux account needs permission to read system metrics and access Docker to list containers.
 - To build: Android SDK platform **37.1**, JDK 17 or newer and the included Gradle wrapper.
 
-Download the updated debug APK from the [v0.2.0-beta.5 release](https://github.com/rudraprajapati0210/ProxDash/releases/tag/v0.2.0-beta.5), or build and install the current source locally. The older v0.1.0 APK does not include Linux setup.
+Build the current source for multi-machine and Windows support. The older v0.2.0-beta.5 download predates these features. The Android package ID stays unchanged for upgrades signed with the same key.
 
 ```powershell
 ./gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:lintDebug
@@ -54,9 +81,9 @@ On first launch, choose Proxmox VE or Ubuntu / Linux. For Proxmox, enter a displ
 ## Proxmox API token and permissions
 
 1. In Proxmox, create a dedicated user under **Datacenter → Permissions → Users**. Avoid using the root account for the dashboard.
-2. Under **API Tokens**, create a token for that user. Use a token name that starts with a letter and has no spaces. The full ID entered in ProxDash looks like `YOUR_USER@pve!YOUR_TOKEN_NAME`. Copy the secret when Proxmox shows it.
+2. Under **API Tokens**, create a token for that user. Use a token name that starts with a letter and has no spaces. The full ID entered in BastionOps looks like `YOUR_USER@pve!YOUR_TOKEN_NAME`. Copy the secret when Proxmox shows it.
 3. For the simplest inherited ACL setup, leave **Privilege Separation** unticked. If enabled, grant the needed ACLs to the token as well as its user under **Datacenter → Permissions**; token privileges cannot exceed its backing user's permissions.
-4. Grant only the paths and roles you need. Test the connection in ProxDash and add write privileges only if you intend to use power controls.
+4. Grant only the paths and roles you need. Test the connection in BastionOps and add write privileges only if you intend to use power controls.
 
 | Purpose | Suggested role/privilege | Path |
 | --- | --- | --- |
@@ -66,7 +93,7 @@ On first launch, choose Proxmox VE or Ubuntu / Linux. For Proxmox, enter a displ
 | Guest power actions | `PVEVMAdmin` where appropriate, or a custom `VM.PowerMgmt` role | Only selected `/vms/<id>` |
 | Host Shutdown/Reboot | Custom role containing `Sys.PowerMgmt` | Only selected `/nodes/<node>` |
 
-A **403 Permission denied** means authentication worked but an ACL is missing on the requested path. Read ProxDash's path/privilege hint, verify the token's Privilege Separation setting, and grant the smallest missing privilege. See [the setup guide](docs/proxmox-setup.md) and the [Proxmox administration guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.pdf).
+A **403 Permission denied** means authentication worked but an ACL is missing on the requested path. Read BastionOps's path/privilege hint, verify the token's Privilege Separation setting, and grant the smallest missing privilege. See [the setup guide](docs/proxmox-setup.md) and the [Proxmox administration guide](https://pve.proxmox.com/pve-docs/pve-admin-guide.pdf).
 
 ## Supported service apps
 

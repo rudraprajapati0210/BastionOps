@@ -53,10 +53,11 @@ internal fun LiveBackground(budget: BackgroundBudget, visible: Boolean, palette:
     } }
     var seconds by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(budget.framesPerSecond, visible) {
-        if (!visible || budget.framesPerSecond == 0) { seconds = 0f; return@LaunchedEffect }
+        if (!visible || budget.framesPerSecond == 0) return@LaunchedEffect
         val start = SystemClock.elapsedRealtime()
+        val offset = seconds
         while (isActive) {
-            seconds = (SystemClock.elapsedRealtime() - start) / 1000f
+            seconds = offset + (SystemClock.elapsedRealtime() - start) / 1000f
             delay(1000L / budget.framesPerSecond)
         }
     }
@@ -68,17 +69,18 @@ internal fun LiveBackground(budget: BackgroundBudget, visible: Boolean, palette:
             val rows = (size.height / 32f).toInt().coerceIn(8, 36)
             val glyphs = "01ABCDEF[]{}<>/"
             for (column in 0 until columns) {
-                val drift = if (visible) (seconds * (9 + column % 5)).toInt() else 0
-                for (row in 0 until rows) {
-                    val head = (drift + column * 7) % rows
-                    val distance = (row - head + rows) % rows
-                    if (distance > 9) continue
+                val position = seconds * (2.4f + column % 7 * .45f) + column * 7.31f
+                val head = position.toInt()
+                val step = size.height / rows
+                for (distance in 0..minOf(9, rows - 1)) {
+                    val row = (head - distance + rows) % rows
                     rainPaint.color = android.graphics.Color.argb(
-                        if (distance == 0) 115 else (60 - distance * 5).coerceAtLeast(8),
-                        75, 236, 113)
-                    val char = glyphs[(column * 17 + row * 13 + drift / 3) % glyphs.length].toString()
-                    drawContext.canvas.nativeCanvas.drawText(char, column * size.width / columns,
-                        row * size.height / rows, rainPaint)
+                        if (distance == 0) 152 else 92 - distance * 9, 75, 236, 113)
+                    val char = glyphs[(column * 17 + row * 13 + head / rows) % glyphs.length].toString()
+                    val y = (row + position - head) * step
+                    val x = column * size.width / columns
+                    drawContext.canvas.nativeCanvas.drawText(char, x, y, rainPaint)
+                    if (row == 0) drawContext.canvas.nativeCanvas.drawText(char, x, y + size.height, rainPaint)
                 }
             }
             return@Canvas
@@ -87,12 +89,21 @@ internal fun LiveBackground(budget: BackgroundBudget, visible: Boolean, palette:
         val span = maxOf(size.width, size.height)
         repeat(budget.layers) { index ->
             val phase = index * 2.15f
-            val x = size.width * (0.16f + index * 0.34f + sin(time * 0.017f + phase) * 0.08f)
-            val y = size.height * (0.28f + (index % 2) * 0.38f + cos(time * 0.014f + phase) * 0.08f)
+            val x = size.width * (0.16f + index * 0.34f + sin(time * 0.29f + phase) * 0.18f)
+            val y = size.height * (0.28f + (index % 2) * 0.38f + cos(time * 0.37f + phase) * 0.22f)
             drawRect(Brush.radialGradient(
                 colors = listOf(colors[index].copy(alpha = tint), Color.Transparent),
                 center = Offset(x, y), radius = span * 0.72f,
             ))
+        }
+        // Staggered points follow two soft waves, with continuous edge wrapping.
+        repeat(18 * budget.layers) { i ->
+            val t = (i * .618034f + time * (.014f + i % 4 * .006f)) % 1f
+            val y = .5f + .26f * sin(t * 6.28f + time * .48f + i % 2 * 2f) +
+                .16f * cos(i * 5.7f + time * .32f)
+            val alpha = (.22f + .11f * sin(i + time * 1.4f)) * sin(t * 3.14159f)
+            drawCircle(scheme.primary.copy(alpha = alpha.coerceIn(0f, 1f)),
+                (.75f + i % 3 * .45f) * density, Offset(size.width * t, size.height * y))
         }
     }
 }

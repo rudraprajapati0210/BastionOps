@@ -97,7 +97,9 @@ private enum class ProcessView { PROCESSES, DOCKER, TERMINAL }
 @Composable
 fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSettings,
     visible: Boolean, onEdit: () -> Unit, repository: SettingsRepository, effectsTier: EffectsTier) {
-    val ssh = remember { LinuxSsh() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val ssh = remember { LinuxSsh(context) }
+    val windows = config.kind == com.proxdash.data.ServerKind.WINDOWS
     val scope = rememberCoroutineScope()
     val uriHandler = LocalUriHandler.current
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -112,6 +114,8 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
     var processQuery by remember { mutableStateOf("") }
     var processView by remember { mutableStateOf(ProcessView.PROCESSES) }
     var showSettings by remember { mutableStateOf(false) }
+    var opening by remember { mutableStateOf<String?>(null) }
+    var launchStatus by remember { mutableStateOf<String?>(null) }
     var showPower by remember { mutableStateOf(false) }
     var editingTiles by remember { mutableStateOf(false) }
     BackHandler(showSettings) { showSettings = false }
@@ -126,7 +130,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
         while (true) {
             try {
                 val secret = store.secretFor(config).orEmpty()
-                val next = ssh.sample(config.localAddress, config.username, secret, config.sshFingerprint)
+                val next = ssh.sample(config, secret)
                 val now = SystemClock.elapsedRealtime()
                 times = (times + System.currentTimeMillis()).takeLast(60)
                 powerSamples = (powerSamples + next.cpuPowerWatts(sample, (now - sampledAt) / 1000.0)).takeLast(60)
@@ -152,23 +156,21 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             bottom = if (landscape) 16.dp else 84.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)) {
             item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Column(Modifier.weight(1f)) {
-                        DashboardClock(settings.palette)
-                        Text("${config.displayName} / Linux",
-                            style = if (LocalConfiguration.current.screenWidthDp < 620)
-                                MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (LocalConfiguration.current.screenHeightDp >= 360) Text(sample?.hostname ?: config.localAddress,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (tab == LinuxTab.OVERVIEW) TileEditButton(editingTiles,
-                            onClick = { editingTiles = !editingTiles })
-                        LinuxPowerIcon { powerMessage = null; showPower = true }
+                val compact = LocalConfiguration.current.screenWidthDp < 620
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            DashboardClock(settings.palette)
+                            Text("${config.displayName} / ${config.kind.label}", style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (!compact) MachineMenu()
+                        if (tab == LinuxTab.OVERVIEW) TileEditButton(editingTiles, onClick = { editingTiles = !editingTiles })
+                        if (!windows) LinuxPowerIcon { powerMessage = null; showPower = true }
                         LinuxSettingsIcon { showSettings = true }
                     }
+                    if (compact) MachineMenu()
                 }
             }
             if (loading && sample == null) item { LinuxCard {
@@ -176,7 +178,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Text("Verifying the SSH host and collecting the first sample.")
             } }
-            error?.let { problem -> item { LinuxCard { Text(problem, color = MaterialTheme.colorScheme.error) } } }
+            error?.let { problem -> item { LinuxCard { Text(if (sample == null) problem else "Last known data · $problem", color = MaterialTheme.colorScheme.error) } } }
             val current = sample
             if (current != null) when (tab) {
                 LinuxTab.OVERVIEW -> {
@@ -205,9 +207,11 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     }
                     val rx = rates.values.sumOf { it.second.first }.takeIf { rates.isNotEmpty() }
                     val tx = rates.values.sumOf { it.second.second }.takeIf { rates.isNotEmpty() }
-                    val tiles = listOf(
+                    val tiles = gamingTiles(current, recentSamples, times) + listOf(
                         MetricTile("cpu", "CPU", current.cpuPercent(previous)?.let { "${fmt(it)}%" } ?: "Collecting…",
-                            listOf("Model" to (current.cpuModel ?: "Unavailable"),
+                            (if (windows) listOf("Model" to current.cpuModel.orEmpty(),
+                                "Threads" to current.cpuCores.toString(), "OS" to current.kernel,
+                                "Uptime" to "${current.uptimeSeconds / 60} min") else listOf("Model" to (current.cpuModel ?: "Unavailable"),
                                 "Cores" to (current.cpuCores?.toString() ?: "Unavailable"),
                                 "Average · observed" to (cpuRates.takeIf { it.isNotEmpty() }?.average()?.let { "${fmt(it)}%" } ?: "Unavailable"),
                                 "Peak · observed" to (cpuRates.maxOrNull()?.let { "${fmt(it)}%" } ?: "Unavailable"),
@@ -217,12 +221,12 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                                 "Power peak · observed" to (validPower.maxOrNull()?.let { "${fmt(it)} W" }
                                     ?: "Unavailable")) +
                                 (if (coreDetails.isEmpty()) listOf("Per-core usage" to "Unavailable from /proc/stat")
-                                else coreDetails) + listOf("Kernel" to current.kernel, "Uptime" to "${current.uptimeSeconds / 60} min", "Load" to (current.load ?: "Unavailable")),
+                                else coreDetails) + listOf("Kernel" to current.kernel, "Uptime" to "${current.uptimeSeconds / 60} min", "Load" to (current.load ?: "Unavailable"))),
                             detailGraph = { MiniGraph(recentSamples.zipWithNext().mapIndexed { i, (a,b) -> times[i + 1] to b.cpuPercent(a)?.div(100) }) }),
                         MetricTile("ram", "RAM", "${bytes(current.memoryTotal - current.memoryAvailable)} / ${bytes(current.memoryTotal)}",
                             listOf("Used" to bytes(current.memoryTotal - current.memoryAvailable),
                                 "Available" to bytes(current.memoryAvailable),
-                                "Allocated" to bytes(current.memoryTotal), "Swap" to bytes(current.swapTotal - current.swapFree)),
+                                "Allocated" to bytes(current.memoryTotal), "Usage" to "${fmt(100.0 * (current.memoryTotal - current.memoryAvailable) / current.memoryTotal.coerceAtLeast(1))}%"),
                             detailGraph = { MiniGraph(recentSamples.mapIndexed { i, a -> times[i] to
                                 a.memoryTotal.takeIf { it > 0 }?.let { 1.0 - a.memoryAvailable.toDouble() / it } }) }),
                         MetricTile("temperature", "Temperature",
@@ -232,7 +236,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                                 "Peak · observed" to (tempValues.maxOrNull()?.let { "${fmt(it)} °C" } ?: "Unavailable"),
                                 "Low · observed" to (tempValues.minOrNull()?.let { "${fmt(it)} °C" } ?: "Unavailable"),
                                 "Sensor count" to current.sensors.size.toString()) +
-                                (if (sensorDetails.isEmpty()) listOf("Per-device sensors" to "No readable sysfs sensors")
+                                (if (sensorDetails.isEmpty()) listOf("Per-device sensors" to "No readable sensors")
                                 else sensorDetails),
                             detailGraph = { if (tempValues.size >= 2) TemperatureGraph(temperatures) else Text("Waiting for two sensor readings") }),
                         MetricTile("storage", "Storage", if (current.disks.size == 1) "1 mount" else "${current.disks.size} mounts",
@@ -244,7 +248,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                                     .maxOfOrNull { it.temperatureC }
                                 DriveUsage("${disk.source} · ${disk.mount}", disk.used, disk.size, sensor)
                             }),
-                        MetricTile("network", "Network", rx?.let(::rateBytes) ?: "Collecting…",
+                        MetricTile("network", "Network", rx?.let(::rateBytes) ?: if (current.network.isEmpty()) "Unavailable" else "Collecting…",
                             listOf("Receive" to (rx?.let(::rateBytes) ?: "Unavailable"),
                                 "Transmit" to (tx?.let(::rateBytes) ?: "Unavailable")) +
                                 current.network.map { it.name to "↓ ${bytes(it.received)}  ↑ ${bytes(it.sent)}" }),
@@ -265,7 +269,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                 LinuxTab.PROCESSES -> {
                     item { Row(Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ProcessView.entries.forEach { choice -> FilterChip(selected = processView == choice,
+                        ProcessView.entries.filter { !windows || it == ProcessView.PROCESSES }.forEach { choice -> FilterChip(selected = processView == choice,
                             onClick = { processView = choice }, label = { Text(choice.name.lowercase()
                                 .replaceFirstChar { it.uppercase() }) }) }
                     } }
@@ -308,6 +312,33 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     }
                 }
                 LinuxTab.APPS -> {
+                    if (windows) {
+                        item { Text("Taskbar · ${current.hostname}", style = MaterialTheme.typography.titleLarge) }
+                        if (current.gaming?.apps.isNullOrEmpty()) item { LinuxCard {
+                            Text(if (current.gaming?.desktop == true) "No supported taskbar apps found."
+                                else "Run WindowsMetrics.ps1 -Publish in the signed-in Windows 11 desktop to show taskbar apps.")
+                        } }
+                        launchStatus?.let { item { Text(it) } }
+                        items(current.gaming?.apps.orEmpty(), key = { it.id }) { app ->
+                            LinuxCard {
+                                TextButton(enabled = opening == null && error == null, onClick = {
+                                    opening = app.id
+                                    launchStatus = null
+                                    scope.launch {
+                                        try {
+                                            ssh.openApp(config, store.secretFor(config).orEmpty(), app.id)
+                                            launchStatus = "Sent ${app.name} to ${current.hostname}"
+                                        } catch (cancelled: CancellationException) { throw cancelled }
+                                        catch (failure: Exception) { launchStatus = failure.message ?: "Launch failed" }
+                                        finally { opening = null }
+                                    }
+                                }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(app.name, modifier = Modifier.weight(1f))
+                                    Text(if (opening == app.id) "Opening…" else "Open on PC ↗")
+                                }
+                            }
+                        }
+                    } else {
                     item { Text("Running Docker apps", style = MaterialTheme.typography.titleLarge) }
                     if (current.containers.isEmpty()) item { LinuxCard {
                         Text(current.dockerError ?: "No running containers found.")
@@ -319,6 +350,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                         if (url == null) Text("No published web port; cannot open from this device.")
                         else TextButton(onClick = { uriHandler.openUri(url) }) { Text("Open $url") }
                     } }
+                    }
                 }
             }
         }
@@ -335,7 +367,7 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
                     Text("Settings", style = MaterialTheme.typography.headlineMedium)
                     TextButton(onClick = { showSettings = false }) { Text("Done") }
                 } }
-                item { SettingsCard("Linux connection", config.displayName) {
+                item { SettingsCard("${config.kind.label} connection", config.displayName) {
                     TextButton(onClick = { showSettings = false; onEdit() }) { Text("Edit connection") }
                 } }
                 item { SharedSettings(settings, repository, effectsTier) }
@@ -494,6 +526,30 @@ fun LinuxHome(config: ServerConfig, store: ConnectionStore, settings: AppSetting
             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)) else null) {
         Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
+}
+
+private fun gamingTiles(current: LinuxSample, history: List<LinuxSample>, times: List<Long>): List<MetricTile> {
+    val gaming = current.gaming ?: return emptyList()
+    fun com.proxdash.data.Reading?.display() = this?.let { "${fmt(it.value)} ${it.unit}" } ?: "—"
+    val fps = history.mapNotNull { it.gaming?.fps }
+    val power = gaming.watts
+    val gpu = gaming.find("GPU usage", "GPU1 usage")
+    val sensors = gaming.readings.map { it.name to it.display() }
+    return listOf(
+        MetricTile("fps", "Frame rate", gaming.fps?.let { "${fmt(it)} FPS" } ?: "—",
+            listOf("Frame time" to gaming.find("Frametime", "Frame time").display(),
+                "Average" to (fps.takeIf { it.isNotEmpty() }?.let { "${fmt(it.average())} FPS" } ?: "Enable Afterburner and RTSS")),
+            detailGraph = { MiniGraph(history.mapIndexed { i, sample -> times[i] to sample.gaming?.fps?.div(1000) }) }),
+        MetricTile("gpu", "GPU", gpu.display(), listOf(
+            "VRAM" to gaming.find("Memory usage", "GPU memory usage").display(),
+            "Core clock" to gaming.find("Core clock", "GPU clock").display(),
+            "Memory clock" to gaming.find("Memory clock").display(),
+            "Fan" to gaming.find("Fan speed", "Fan tachometer").display())),
+        MetricTile("watts", "Power", power.firstOrNull().display(),
+            power.map { it.name to it.display() }.ifEmpty { listOf("Power" to "No wattage sensor available") }),
+        MetricTile("sensors", "Afterburner", if (sensors.isEmpty()) "Offline" else "${sensors.size} sensors",
+            sensors.ifEmpty { listOf("Monitoring" to "Run WindowsMetrics.ps1 -Publish in your desktop session.") })
+    )
 }
 
 private fun fmt(value: Double) = String.format(Locale.US, "%.1f", value)

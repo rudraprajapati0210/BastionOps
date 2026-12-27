@@ -14,6 +14,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.padding
 import com.proxdash.data.PaletteChoice
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
@@ -30,14 +32,21 @@ internal fun DashboardClock(palette: PaletteChoice) {
     }
     val matrix = palette == PaletteChoice.MATRIX
     val locale = LocalConfiguration.current.locales[0]
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (LocalConfiguration.current.screenWidthDp >= 490) Text(SimpleDateFormat("EEE, MMM d", locale).format(Date(now)),
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(SimpleDateFormat("HH:mm:ss", locale).format(Date(now)),
-            style = MaterialTheme.typography.labelLarge,
-            fontFamily = if (matrix) FontFamily.Monospace else FontFamily.Default,
-            fontWeight = if (matrix) FontWeight.Bold else FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary)
+    val date = remember(locale) { SimpleDateFormat("EEE, MMM d", locale) }
+    val time = remember(locale) { SimpleDateFormat("HH:mm:ss", locale) }
+    androidx.compose.foundation.layout.BoxWithConstraints {
+        val width = maxWidth.value / androidx.compose.ui.platform.LocalDensity.current.fontScale
+        val style = MaterialTheme.typography.headlineLarge.copy(
+            fontSize = (width / 11.5f).coerceIn(17f, 32f).sp, lineHeight = 36.sp,
+            fontFeatureSettings = "tnum", fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(time.format(Date(now)), style = style, maxLines = 1,
+                fontFamily = if (matrix) FontFamily.Monospace else FontFamily.Default,
+                color = MaterialTheme.colorScheme.primary)
+            if (width >= 210) Text(date.format(Date(now)), style = style, maxLines = 1,
+                color = MaterialTheme.colorScheme.onSurface)
+        }
+        if (width < 210) Text(date.format(Date(now)), style = MaterialTheme.typography.titleMedium,
+            modifier = androidx.compose.ui.Modifier.padding(top = 34.dp), maxLines = 1)
     }
 }

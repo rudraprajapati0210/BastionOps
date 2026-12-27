@@ -94,11 +94,12 @@ internal fun MetricTileGrid(tiles: List<MetricTile>, sizes: Map<String, TileSize
                 val shape = RoundedCornerShape(22.dp)
                 val lifted = dragging == tile.id
                 val stretch = remember { Animatable(1f) }
-                LaunchedEffect(size) {
-                    if (duration > 0) {
-                        stretch.snapTo(.88f)
-                        stretch.animateTo(1f, spring(.38f, 450f))
-                    }
+                var previousSize by remember { mutableStateOf(size) }
+                LaunchedEffect(size, duration) {
+                    val changed = previousSize != size
+                    previousSize = size
+                    stretch.snapTo(if (changed && duration > 0) .98f else 1f)
+                    if (changed && duration > 0) stretch.animateTo(1f, androidx.compose.animation.core.tween(duration))
                 }
                 val ids = sorted.map { it.id }
                 val drag = if (!editing) Modifier else Modifier.pointerInput(ids, tile.id) {
@@ -131,8 +132,8 @@ internal fun MetricTileGrid(tiles: List<MetricTile>, sizes: Map<String, TileSize
                     .graphicsLayer {
                         translationX = if (lifted) shift.x else 0f
                         translationY = if (lifted) shift.y else 0f
-                        scaleX = if (lifted) 1.05f else stretch.value
-                        scaleY = if (lifted) 1.05f else 2f - stretch.value
+                        scaleX = if (lifted) 1.02f else stretch.value
+                        scaleY = if (lifted) 1.02f else 2f - stretch.value
                     }.glass(shape).background(colors.surfaceContainer, shape).then(drag).cleanTap {
                         if (editing) onResize(tile.id, TileSize.entries[(size.ordinal + 1) % 3])
                         else {

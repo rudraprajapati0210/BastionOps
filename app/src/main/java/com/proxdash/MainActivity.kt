@@ -26,12 +26,8 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.proxdash.data.AppSettings
 import com.proxdash.data.EffectsInputs
-import com.proxdash.data.ConnectionStore
-import com.proxdash.data.LiveDashboard
 import com.proxdash.data.OrientationChoice
 import com.proxdash.data.SettingsRepository
-import com.proxdash.network.ConnectionTester
-import com.proxdash.ui.ProxDashApp
 import com.proxdash.ui.EffectsRuntime
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -40,8 +36,6 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private lateinit var repository: SettingsRepository
-    private lateinit var connectionStore: ConnectionStore
-    private lateinit var liveDashboard: LiveDashboard
     private var currentSettings = AppSettings()
     private var dimJob: Job? = null
     private var originalBrightness: Float = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
@@ -65,9 +59,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 37 && savedInstanceState == null &&
+            checkSelfPermission(android.Manifest.permission.ACCESS_LOCAL_NETWORK) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+                if (!granted) android.widget.Toast.makeText(this,
+                    "For LAN dashboards, enable local network access in app permissions.",
+                    android.widget.Toast.LENGTH_LONG).show()
+            }.launch(android.Manifest.permission.ACCESS_LOCAL_NETWORK)
+        }
         repository = SettingsRepository(this)
-        connectionStore = ConnectionStore(this)
-        liveDashboard = LiveDashboard(connectionStore, repository)
         originalBrightness = window.attributes.screenBrightness
         WindowCompat.setDecorFitsSystemWindows(window, false)
         applyWindowSettings(currentSettings)
@@ -78,12 +78,11 @@ class MainActivity : ComponentActivity() {
                 applyWindowSettings(value)
             }
         }
-        val tester = ConnectionTester(connectionStore::secretFor, connectionStore::recordActive)
         val memory = getSystemService(ACTIVITY_SERVICE) as ActivityManager
         effectsRuntime.value = EffectsRuntime(inputs = EffectsInputs(
             Build.VERSION.SDK_INT, memory.isLowRamDevice, memory.memoryClass,
             (getSystemService(POWER_SERVICE) as PowerManager).isPowerSaveMode, null))
-        setContent { ProxDashApp(repository, connectionStore, tester, liveDashboard, effectsRuntime.value) }
+        setContent { com.proxdash.ui.MachineRoot(repository, effectsRuntime.value) }
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
@@ -101,7 +100,6 @@ class MainActivity : ComponentActivity() {
         window.addOnFrameMetricsAvailableListener(frameListener, Handler(Looper.getMainLooper()))
         ContextCompat.registerReceiver(this, batteryReceiver, IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
             ContextCompat.RECEIVER_NOT_EXPORTED)
-        if (::liveDashboard.isInitialized) liveDashboard.start(lifecycleScope)
         resetDimTimer()
     }
 
@@ -109,7 +107,6 @@ class MainActivity : ComponentActivity() {
         effectsRuntime.value = effectsRuntime.value.copy(visible = false)
         window.removeOnFrameMetricsAvailableListener(frameListener)
         unregisterReceiver(batteryReceiver)
-        if (::liveDashboard.isInitialized) liveDashboard.stop()
         dimJob?.cancel()
         restoreBrightness()
         super.onPause()
